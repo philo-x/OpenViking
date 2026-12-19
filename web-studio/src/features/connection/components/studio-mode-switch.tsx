@@ -40,7 +40,9 @@ export function StudioModeSwitch({
     (profile) => profile.id === activeProfileId,
   )?.workbenchIdentity
   const hasDataIdentity =
-    Boolean(connection.apiKey || previousUser?.apiKey) ||
+    Boolean(
+      connection.sessionRole || connection.apiKey || previousUser?.apiKey,
+    ) ||
     serverMode === 'trusted' ||
     serverMode === 'dev'
   const users = savedDataIdentities(profiles, connection)

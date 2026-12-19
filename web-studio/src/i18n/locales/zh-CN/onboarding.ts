@@ -28,7 +28,8 @@ export default {
   preferencesHint: '选择你熟悉的语言与外观。',
   connectionHint: '连接并验证你的 OpenViking 服务。',
 
-  verifiedManagement: '管理权限验证成功。进入用户管理后可创建用户 API 密钥。',
+  verifiedManagement:
+    '管理权限验证成功。进入管理后台后即可新增用户、分配角色。',
   brand: 'OpenViking Studio',
   invalidService: '这个地址未返回有效的 OpenViking 服务信息。',
   keyRequired: '此服务需要 API Key，请填写后重试。',

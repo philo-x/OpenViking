@@ -38,3 +38,33 @@ it('translates both roles and responds to UI language changes without changing A
     i18n.t('settings:roles.admin'),
   )
 })
+
+it.each(['zh-CN', 'en'])(
+  'explains self-service keys only for password users in %s',
+  async (language) => {
+    await i18n.changeLanguage(language)
+    const props = {
+      accountId: 'team',
+      isPending: false,
+      onCreate: vi.fn(),
+      onOpenChange: vi.fn(),
+      open: true,
+    }
+    const view = render(<AddUserDialog {...props} passwordLogin />)
+    const initial = i18n.t('studio:login.initialPassword')
+    const selfService = i18n.t('settings:dialogs.addUser.passwordDescription', {
+      accountId: 'team',
+    })
+    const legacy = i18n.t(
+      'settings:dialogs.addUser.currentAccountDescription',
+      { accountId: 'team' },
+    )
+    expect(screen.getByLabelText(initial)).toBeTruthy()
+    expect(screen.getByText(selfService)).toBeTruthy()
+    expect(screen.queryByText(legacy)).toBeNull()
+    view.rerender(<AddUserDialog {...props} />)
+    expect(screen.getByText(legacy)).toBeTruthy()
+    expect(screen.queryByText(selfService)).toBeNull()
+    expect(screen.queryByLabelText(initial)).toBeNull()
+  },
+)

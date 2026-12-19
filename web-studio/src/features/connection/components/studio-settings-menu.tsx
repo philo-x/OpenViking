@@ -1,3 +1,6 @@
+import { StudioSignOut } from './studio-account-menu'
+import { StudioApiKeyMenu } from './studio-api-key-menu'
+import { StudioAuthContext } from '#/features/connection/lib/studio-session'
 import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
 import type { StudioMode } from '#/features/connection/lib/studio-mode'
 import {
@@ -41,12 +44,14 @@ export function StudioSettingsMenu({
   canManage: boolean
   managementMode: boolean
 }) {
+  const auth = React.useContext(StudioAuthContext)
   const { t, i18n } = useTranslation('appShell')
   const { setTheme, resolvedTheme } = useTheme()
   const {
     connection,
     serverMode,
     connectionRole,
+    isGatewayHost,
     profiles = [],
     activeProfileId,
     activateProfile,
@@ -57,9 +62,9 @@ export function StudioSettingsMenu({
   )?.workbenchIdentity?.apiKey
   const userName = connection.userId.trim()
   const showUser =
-    !managementMode &&
+    (!managementMode || Boolean(auth?.session)) &&
     Boolean(userName) &&
-    (Boolean(connection.apiKey) ||
+    (Boolean(connection.sessionRole || connection.apiKey) ||
       serverMode === 'trusted' ||
       serverMode === 'dev')
   const managementIdentity =
@@ -83,7 +88,8 @@ export function StudioSettingsMenu({
     : 'en'
   const effectiveDefault =
     preferredMode !== 'management' &&
-    (connection.apiKey ||
+    (connection.sessionRole ||
+      connection.apiKey ||
       workbenchKey ||
       serverMode === 'trusted' ||
       serverMode === 'dev')
@@ -138,7 +144,30 @@ export function StudioSettingsMenu({
         sideOffset={10}
         className="max-h-[calc(100svh-5rem)] w-[min(23rem,calc(100vw-1.5rem))] gap-0 overflow-y-auto rounded-xl p-2 shadow-xl"
       >
+        <div className="border-b border-border/60 pb-1">
+          {auth?.session ? (
+            <div className="grid gap-1 px-2.5 py-2">
+              <strong className="truncate text-sm">
+                {auth.session.user_id}
+              </strong>
+              <span className="truncate text-xs text-muted-foreground">
+                {t('studio:login.account')} · {auth.session.account_id}
+              </span>
+            </div>
+          ) : (
+            <StudioApiKeyMenu
+              managementMode={managementMode}
+              isGatewayHost={isGatewayHost}
+            />
+          )}
+        </div>
+        {auth && !auth.session && (
+          <button className={MENU_ITEM} onClick={auth.logout}>
+            {t('studio:login.title')}
+          </button>
+        )}
         <div
+          hidden={Boolean(auth?.session)}
           role="group"
           aria-label={t('studioSettings.connections')}
           className="border-b border-border/60 pb-2"
@@ -220,6 +249,7 @@ export function StudioSettingsMenu({
                   aria-pressed={effectiveDefault === mode}
                   disabled={
                     mode === 'workbench' &&
+                    !connection.sessionRole &&
                     !connection.apiKey &&
                     !workbenchKey &&
                     serverMode !== 'trusted' &&
@@ -311,6 +341,7 @@ export function StudioSettingsMenu({
           <GithubIcon className="size-4" />
           {t('footer.github')}
         </a>
+        {auth?.session && <StudioSignOut itemClass={MENU_ITEM} />}
       </PopoverContent>
     </Popover>
   )

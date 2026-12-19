@@ -1,3 +1,4 @@
+import { attachStudioHeaders } from '#/features/connection/lib/studio-session'
 import i18n from '#/i18n/core'
 import { resolveApiKeyAuth } from '#/shared/api/auth'
 import type { InternalAxiosRequestConfig } from 'axios'
@@ -202,6 +203,7 @@ export function createOvClient(options: OvClientOptions = {}): OvClientAdapter {
     throwOnError: true,
   })
 
+  attachStudioHeaders(instance)
   instance.interceptors.request.use((config) => {
     const headers = AxiosHeaders.from(config.headers)
     config.baseURL = runtimeOptions.baseUrl

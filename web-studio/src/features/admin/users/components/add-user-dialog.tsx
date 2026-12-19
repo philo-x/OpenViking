@@ -1,3 +1,4 @@
+import { NewPasswordField } from '#/features/connection/components/studio-account-menu'
 import { LoaderCircleIcon, PlusIcon } from 'lucide-react'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -31,11 +32,13 @@ import {
 
 export function AddUserDialog({
   accountId,
+  passwordLogin,
   isPending,
   onCreate,
   onOpenChange,
   open,
 }: {
+  passwordLogin?: boolean
   accountId: string
   isPending: boolean
   onCreate: (draft: CreateUserInput) => void
@@ -95,6 +98,13 @@ export function AddUserDialog({
                 if (!isPending)
                   onCreate({
                     ...draft,
+                    ...(passwordLogin
+                      ? {
+                          password: String(
+                            new FormData(event.currentTarget).get('password'),
+                          ),
+                        }
+                      : {}),
                     userId: draft.userId.trim(),
                     memoryPolicy: preset,
                   })
@@ -103,9 +113,14 @@ export function AddUserDialog({
               <DialogHeader>
                 <DialogTitle>{t('dialogs.addUser.title')}</DialogTitle>
                 <DialogDescription>
-                  {t('dialogs.addUser.currentAccountDescription', {
-                    accountId,
-                  })}
+                  {t(
+                    passwordLogin
+                      ? 'dialogs.addUser.passwordDescription'
+                      : 'dialogs.addUser.currentAccountDescription',
+                    {
+                      accountId,
+                    },
+                  )}
                 </DialogDescription>
               </DialogHeader>
               <div className="grid gap-4 py-5">
@@ -148,6 +163,7 @@ export function AddUserDialog({
                     </SelectContent>
                   </Select>
                 </label>
+                {passwordLogin && <NewPasswordField initial />}
               </div>
               <MemoryPolicySummary
                 value={preset}

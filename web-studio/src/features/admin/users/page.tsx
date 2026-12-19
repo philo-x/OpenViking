@@ -1,3 +1,16 @@
+import {
+  StudioAuthContext,
+  authPath,
+  studioRequest,
+} from '#/features/connection/lib/studio-session'
+import { NewPasswordField } from '#/features/connection/components/studio-account-menu'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '#/shared/ui/dialog'
 import { ErrorMessage } from '#/shared/components/error-message'
 import { showErrorToast } from '#/shared/lib/error-toast'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -22,7 +35,10 @@ import { UserPagination } from '#/features/admin/users/components/user-paginatio
 import { useUserGroupMemberships } from '#/features/admin/users/lib/use-user-group-memberships'
 import { useUserList } from '#/features/admin/users/lib/use-user-list'
 import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
-import { resolveStudioManagementCapabilities } from '#/features/connection/lib/studio-permissions'
+import {
+  resolveStudioManagementCapabilities,
+  hasControlCredential,
+} from '#/features/connection/lib/studio-permissions'
 import type {
   AdminConnection,
   AdminUser,
@@ -110,6 +126,18 @@ export function UserManagementPanel() {
   const workbenchIdentity = profiles.find(
     (profile) => profile.id === activeProfileId,
   )?.workbenchIdentity
+  const auth = React.useContext(StudioAuthContext)
+  const fixedAccount = (
+    auth?.health?.studio_login as { default_account?: string } | undefined
+  )?.default_account
+  const passwordLogin = Boolean(
+    auth &&
+    connection.baseUrl.replace(/\/+$/, '') === window.location.origin &&
+    (!fixedAccount || fixedAccount === connection.accountId),
+  )
+  const allowKeyRotation = !connection.sessionRole && serverMode !== 'trusted'
+  const [resetUser, setResetUser] = React.useState<AdminUser | null>(null)
+  const [resetting, setResetting] = React.useState(false)
   const [addUserOpen, setAddUserOpen] = React.useState(false)
   const [pendingRegenerateUser, setPendingRegenerateUser] =
     React.useState<AdminUser | null>(null)
@@ -121,7 +149,7 @@ export function UserManagementPanel() {
 
   const { canManageAccounts, canManageUsers } =
     resolveStudioManagementCapabilities({
-      hasControlCredential: Boolean(connection.adminApiKey.trim()),
+      hasControlCredential: hasControlCredential(connection),
       isRoleLoading: isConnectionRoleLoading,
       role: connectionRole,
       serverMode,
@@ -192,11 +220,12 @@ export function UserManagementPanel() {
   }, [usersQuery.isSuccess, userList, pageCount])
 
   const createUser = useMutation({
+    gcTime: 0,
     mutationFn: (input: CreateUserInput) =>
       createAdminUser(adminConnection, input),
     onError: (error) => showErrorToast(error),
     onSuccess: async (result) => {
-      setGeneratedCredential(result)
+      if (result.apiKey) setGeneratedCredential(result)
       setAddUserOpen(false)
       toast.success(t('toast.userCreated'))
       await queryClient.invalidateQueries({ queryKey: ['managed-users'] })
@@ -431,9 +460,11 @@ export function UserManagementPanel() {
           <CardTitle>{t('management.memberListTitle')}</CardTitle>
           <CardDescription>
             {t(
-              canManageAccounts
-                ? 'management.memberListDescriptionRoot'
-                : 'management.memberListDescription',
+              passwordLogin
+                ? 'management.passwordMembers'
+                : canManageAccounts
+                  ? 'management.memberListDescriptionRoot'
+                  : 'management.memberListDescription',
             )}
           </CardDescription>
           <Input
@@ -489,7 +520,7 @@ export function UserManagementPanel() {
                     const identityKey = `${user.accountId}:${user.userId}`
                     const userGroups = memberships.byUser.get(user.userId) ?? []
                     const isCurrentIdentity =
-                      (Boolean(connection.apiKey) ||
+                      (Boolean(connection.sessionRole || connection.apiKey) ||
                         serverMode === 'trusted') &&
                       user.accountId === connection.accountId &&
                       user.userId === connection.userId
@@ -642,7 +673,7 @@ export function UserManagementPanel() {
                                 </TooltipContent>
                               </Tooltip>
                             ) : null}
-                            {serverMode !== 'trusted' && (
+                            {allowKeyRotation && (
                               <div className="ml-1 flex items-center border-l border-border/70 pl-1.5">
                                 <Tooltip>
                                   <TooltipTrigger
@@ -674,6 +705,19 @@ export function UserManagementPanel() {
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center justify-end gap-1">
+                            {passwordLogin &&
+                              (user.role === 'user' ||
+                                (canManageAccounts &&
+                                  user.role === 'admin')) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setResetUser(user)}
+                                >
+                                  {t('studio:login.reset')}
+                                </Button>
+                              )}
                             <Tooltip>
                               <TooltipTrigger
                                 render={
@@ -718,12 +762,61 @@ export function UserManagementPanel() {
         </CardContent>
       </Card>
 
+      <Dialog
+        open={Boolean(resetUser)}
+        onOpenChange={(open) => {
+          if (!open && !resetting) setResetUser(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t('studio:login.reset')} · {resetUser?.userId}
+            </DialogTitle>
+            <DialogDescription>
+              {t('studio:login.resetWarning')}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="grid gap-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!resetUser || resetting || !passwordLogin) return
+              const password = new FormData(event.currentTarget).get('password')
+              setResetting(true)
+              void studioRequest(authPath + '/reset-password', {
+                key: connection.adminApiKey,
+                session: auth?.session,
+                body: {
+                  account_id: connection.accountId,
+                  user_id: resetUser.userId,
+                  password,
+                },
+              })
+                .then(() => {
+                  setResetUser(null)
+                  toast.success(t('studio:login.saved'))
+                })
+                .catch(() => toast.error(t('studio:login.failed')))
+                .finally(() => setResetting(false))
+            }}
+          >
+            <NewPasswordField />
+            <Button type="submit" disabled={resetting}>
+              {t('studio:login.reset')}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
       <AddUserDialog
+        passwordLogin={passwordLogin}
         open={addUserOpen}
         onOpenChange={setAddUserOpen}
         accountId={connection.accountId}
         isPending={createUser.isPending}
-        onCreate={(input) => createUser.mutate(input)}
+        onCreate={(input) =>
+          createUser.mutate(input, { onSettled: () => createUser.reset() })
+        }
       />
 
       <AlertDialog
@@ -780,6 +873,7 @@ export function UserManagementPanel() {
                   : '',
                 user: pendingRoleChange?.userId,
               })}
+              {passwordLogin && ' ' + t('dialogs.changeRole.passwordWarning')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

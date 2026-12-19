@@ -1,5 +1,8 @@
 import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
-import { resolveStudioManagementCapabilities } from '#/features/connection/lib/studio-permissions'
+import {
+  resolveStudioManagementCapabilities,
+  hasControlCredential,
+} from '#/features/connection/lib/studio-permissions'
 import { createResourceAclApi } from '#/features/resource-acl/lib/resource-acl'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -15,7 +18,7 @@ export function useAclManagement(load = true) {
     studioMode,
   } = useAppConnection()
   const { canManageUsers } = resolveStudioManagementCapabilities({
-    hasControlCredential: Boolean(connection.adminApiKey.trim()),
+    hasControlCredential: hasControlCredential(connection),
     isRoleLoading: isConnectionRoleLoading,
     role: connectionRole,
     serverMode,
@@ -65,7 +68,7 @@ export function useAclManagement(load = true) {
     hasDataIdentity:
       serverMode !== 'api_key' ||
       useAccountAdminCredential ||
-      Boolean(connection.apiKey),
+      Boolean(connection.sessionRole || connection.apiKey),
     settings,
     settingsKey,
     adminConnection,

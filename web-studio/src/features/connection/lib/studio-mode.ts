@@ -1,4 +1,7 @@
-import { resolveStudioManagementCapabilities } from '#/features/connection/lib/studio-permissions'
+import {
+  resolveStudioManagementCapabilities,
+  hasControlCredential,
+} from '#/features/connection/lib/studio-permissions'
 import type {
   ConnectionDraft,
   ConnectionRole,
@@ -75,7 +78,7 @@ export function canOpenManagement(input: {
     )
   return resolveStudioManagementCapabilities({
     serviceProvider: input.provider,
-    hasControlCredential: Boolean(input.connection.adminApiKey.trim()),
+    hasControlCredential: hasControlCredential(input.connection),
     role: input.role,
     isRoleLoading: input.isRoleLoading,
     serverMode: input.serverMode,
@@ -129,7 +132,7 @@ export function resolveStudioEntry({
   serverMode?: ServerMode
 }): '/admin' | '/home' | '/filesystem' {
   const hasDataIdentity =
-    Boolean(connection.apiKey) ||
+    Boolean(connection.sessionRole || connection.apiKey) ||
     serverMode === 'trusted' ||
     serverMode === 'dev'
   if (canManage && (preferredMode === 'management' || !hasDataIdentity))

@@ -134,6 +134,17 @@ class User(Base):
     account_pk: Mapped[int] = mapped_column(BigInteger)
     user_id: Mapped[str] = mapped_column(String(255, collation="utf8mb4_bin"))
     role: Mapped[str] = mapped_column(String(16))
+    # Older API-key-only installations may not have applied migration 0002.
+    __mapper_args__ = {"eager_defaults": False}
+    password_hash: Mapped[Optional[str]] = mapped_column(
+        String(255), deferred=True, server_default=text("NULL")
+    )
+    password_updated_at: Mapped[Optional[object]] = mapped_column(
+        DATETIME(fsp=6), deferred=True, server_default=text("NULL")
+    )
+    password_version: Mapped[int] = mapped_column(
+        BigInteger, deferred=True, server_default=text("0")
+    )
     created_at: Mapped[object] = mapped_column(
         DATETIME(fsp=6), server_default=text("CURRENT_TIMESTAMP(6)")
     )
@@ -232,11 +243,6 @@ class Credential(Base):
             ondelete="CASCADE",
             name="fk_ov_accounts_credential_user",
         ),
-        UniqueConstraint(
-            "service_name",
-            "active_user_pk",
-            name="uq_ov_accounts_active_credential",
-        ),
         Index(
             "ix_ov_accounts_credential_lookup",
             "service_name",
@@ -254,6 +260,11 @@ class Credential(Base):
         {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"},
     )
 
+    # Keep API-key-only installations readable before migration 0003.
+    __mapper_args__ = {"eager_defaults": False}
+    name: Mapped[Optional[str]] = mapped_column(
+        String(64), deferred=True, server_default=text("NULL")
+    )
     credential_id: Mapped[str] = mapped_column(String(32, collation="ascii_bin"), primary_key=True)
     service_name: Mapped[str] = mapped_column(String(255, collation="utf8mb4_bin"))
     user_pk: Mapped[int] = mapped_column(BigInteger)

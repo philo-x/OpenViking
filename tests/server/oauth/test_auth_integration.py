@@ -93,7 +93,9 @@ class _StubKeyManager:
 
         return ResolvedIdentity(role=Role.USER, account_id="api-acct", user_id="api-user")
 
-    async def get_user_key_fingerprint(self, account_id: str, user_id: str) -> Optional[str]:
+    async def get_user_key_fingerprint(
+        self, account_id: str, user_id: str, **selector
+    ) -> Optional[str]:
         if self._fps is None:
             return self._default_fp
         return self._fps.get((account_id, user_id))

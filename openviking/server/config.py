@@ -386,7 +386,19 @@ class AccountStoreConfig(BaseModel):
         return normalized
 
 
+class StudioLoginConfig(BaseModel):
+    """Opt-in, single-process Studio login on an explicit HTTPS origin."""
+
+    enabled: bool = False
+    origin: str = ""
+    credential_dir: str = ""
+    default_account: str | None = None
+    session_timeout_minutes: int = Field(default=30, ge=1, le=480)
+    session_max_hours: int = Field(default=8, ge=1, le=24)
+
+
 class ServerConfig(BaseModel):
+    studio_login: StudioLoginConfig = Field(default_factory=StudioLoginConfig)
     host: str = "127.0.0.1"
     port: int = 1933
     workers: int = 1
@@ -664,6 +676,34 @@ def validate_server_config(config: ServerConfig) -> None:
     Raises:
         SystemExit: If the configuration is unsafe.
     """
+    if config.studio_login.enabled:
+        from pathlib import Path
+        from urllib.parse import urlsplit
+
+        login = config.studio_login
+        url = urlsplit(login.origin)
+        if (
+            config.get_effective_auth_mode() != "api_key"
+            or config.account_store.provider not in ("file", "mysql")
+            or config.workers != 1
+            or config.api_key_watch_enabled
+            or config.account_store.params.get("watch_enabled")
+            or config.account_store.params.get("read_only")
+            or (
+                config.account_store.provider == "file"
+                and not Path(login.credential_dir).is_absolute()
+            )
+            or url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or login.origin != f"https://{url.netloc}"
+            or "*" in login.origin
+        ):
+            raise ValueError(
+                "Studio login requires api_key, one file or mysql worker without watch, "
+                "an absolute private credential_dir for file storage and an exact HTTPS origin"
+            )
+
     # Check for empty root_api_key
     if config.root_api_key == "":
         logger.error(

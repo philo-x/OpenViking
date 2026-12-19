@@ -1362,21 +1362,21 @@ const workspace = {
           primary:
             'Your User API Key already enables the Filesystem and data access. Regular users do not need a control credential.',
           secondary:
-            'To switch Accounts or manage users, request a Root Key from the deployment admin or an Admin Key from the current Account admin. The Root Key is stored at server.root_api_key in the server-side ov.conf.',
+            'To manage users, ask an admin to assign the appropriate role to your account. Do not share admin keys.',
           title: 'Need to manage Accounts or users?',
         },
         data: {
           primary:
             'The Root/Admin API Key is mainly for management. The Filesystem and tenant data APIs require a User API Key bound to a user identity.',
           secondary:
-            'Select or create a user in Users & Permissions, or regenerate its key, then use it as the User API Key.',
+            'Enter your personal API key. If you sign in with a password, you can create one from the user menu.',
           title: 'A User API Key is still required',
         },
         empty: {
           primary:
-            'Regular users should request a User API Key from their Account admin.',
+            'If password sign-in is available, sign in and open Settings → API Key in the lower left to create a key. For key-only access, contact your admin.',
           secondary:
-            'Deployment admins can find the Root API Key at server.root_api_key in the server-side ov.conf. Add it here, then create or regenerate a User Key in Users & Permissions.',
+            'Deployment admins can use server.root_api_key from the server’s ov.conf to add users and assign roles.',
           title: 'No OpenViking API Key yet?',
         },
         learnMore: 'Learn how to get an API Key',
@@ -1414,13 +1414,16 @@ const workspace = {
         title: 'Add account',
       },
       addUser: {
+        passwordDescription:
+          'Set an initial password for the new user in {{accountId}}. After signing in, they can open Settings → API Key in the lower left to create a personal key.',
         currentAccountDescription:
-          'Create a user in {{accountId}}. The generated key is shown only once.',
-        description:
-          'Register a user under an existing account. The generated key will be shown once.',
+          'Create a user in {{accountId}}. If the server returns an API key, copy and save it now.',
+        description: 'Add a user to an existing account and assign a role.',
         title: 'Add user',
       },
       changeRole: {
+        passwordWarning:
+          'The previous password and sessions will expire. An admin must reset the password before the user can sign in with a password again.',
         description:
           'Change the role for {{account}} / {{user}} to {{role}}. The new permissions take effect immediately.',
         title: 'Change user role?',
@@ -1439,15 +1442,15 @@ const workspace = {
       },
       removeUser: {
         description:
-          'Remove {{user}} from {{account}}? Their API key stops working immediately. This action cannot be undone.',
+          'Remove {{user}} from {{account}}? Their sessions and any API key will expire immediately. This action cannot be undone.',
         title: 'Delete user?',
       },
     },
     empty: {
       adminDescription:
-        'Use a root or account admin API key to list users, copy keys, add identities, or regenerate credentials.',
+        'Sign in with admin access to view and manage members of this workspace.',
       adminTitle: 'Admin access required',
-      usersDescription: 'Create a user to mint the first API key.',
+      usersDescription: 'Select Add user to add the first member.',
       usersTitle: 'No users in the selected accounts',
     },
     fields: {
@@ -1507,17 +1510,18 @@ const workspace = {
     management: {
       accountFilter: 'Accounts',
       accessDeniedDescription:
-        'User management requires a validated Root or Account Admin API key.',
+        'Sign in as an account admin or use a Root or Account Admin API key.',
       accessDeniedTitle: 'User management unavailable',
       currentAccountDescription:
         'Manage users and access credentials in the current account.',
-      description:
-        'Review users and credentials for selected accounts, then add users or rotate keys from the web UI.',
+      description: 'View workspace members, add users, and manage their roles.',
       memberListDescription:
         '"Switch identity" uses that user for data pages such as Filesystem and Retrieval without changing the active Root/Admin management credential.',
       memberListDescriptionRoot:
         'You can change member roles here. "Switch identity" only changes the user used by data pages such as Filesystem and Retrieval; it does not change the active Root management credential.',
       memberListTitle: 'Workspace members',
+      passwordMembers:
+        'Admins can set passwords and assign roles. Members can manage their own API keys after signing in.',
       cannotRemoveCurrentIdentity: 'The active identity cannot be deleted.',
       cannotRemoveLastManager:
         'The last workspace administrator cannot be deleted.',

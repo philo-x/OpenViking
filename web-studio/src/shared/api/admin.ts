@@ -1,3 +1,4 @@
+import { attachStudioHeaders } from '#/features/connection/lib/studio-session'
 import type { ApiKeyAuth } from '#/shared/api/auth'
 import { createApiKeyHeaders, resolveApiKeyAuth } from '#/shared/api/auth'
 import type { ServerMode } from '#/shared/types/auth'
@@ -46,6 +47,7 @@ export type CreateAccountInput = {
 }
 
 export type CreateUserInput = {
+  password?: string
   memoryPolicy?: UserMemoryPolicy
   accountId: string
   role: string
@@ -134,8 +136,10 @@ export function createAdminClient(connection: AdminConnection) {
   }
   setOptionalHeader(headers, 'X-API-Key', connection.apiKey)
 
+  const instance = axios.create()
+  attachStudioHeaders(instance)
   return createClient({
-    axios: axios.create(),
+    axios: instance,
     baseURL: normalizeBaseUrl(connection.baseUrl),
     headers,
     throwOnError: true,
@@ -502,6 +506,7 @@ export async function createAdminUser(
       body: {
         role: input.role,
         user_id: input.userId,
+        ...(input.password ? { password: input.password } : {}),
         ...(input.memoryPolicy
           ? { user_config: { memory_policy: input.memoryPolicy } }
           : {}),

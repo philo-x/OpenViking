@@ -1,3 +1,4 @@
+import { StudioAccountMenu } from '#/features/connection/components/studio-account-menu'
 import type { NavItem, NavSubItem } from '#/app/navigation/workbench-navigation'
 import { StudioHeader } from '#/app/layouts/studio-header'
 import { StudioManagementNavigation } from '#/app/navigation/studio-management-navigation'
@@ -17,7 +18,10 @@ import {
   isManagementPath,
   isSharedStudioPath,
 } from '#/features/connection/lib/studio-mode'
-import { canManageStudioGateway } from '#/features/connection/lib/studio-permissions'
+import {
+  canManageStudioGateway,
+  hasControlCredential,
+} from '#/features/connection/lib/studio-permissions'
 import { CrossDeviceVerifyDialog } from '#/features/oauth/components/cross-device-verify-dialog'
 import {
   featureForPath,
@@ -92,7 +96,7 @@ export function StudioLayout({ children }: { children: React.ReactNode }) {
   )
   const permissionInput = {
     serviceProvider: provider,
-    hasControlCredential: Boolean(connection.adminApiKey.trim()),
+    hasControlCredential: hasControlCredential(connection),
     isRoleLoading: isConnectionRoleLoading,
     role: connectionRole,
     serverMode,
@@ -320,7 +324,8 @@ export function StudioLayout({ children }: { children: React.ReactNode }) {
               </SidebarGroupContent>
             </SidebarGroup>
           </SidebarContent>
-          <SidebarFooter className="hidden items-end border-t border-sidebar-border/70 px-2 py-1 group-data-[collapsible=icon]:items-center md:flex">
+          <SidebarFooter className="flex-row items-center justify-end border-t border-sidebar-border/70 px-2 py-1 group-data-[collapsible=icon]:flex-col">
+            <StudioAccountMenu />
             <SidebarTrigger className="hidden shrink-0 md:inline-flex" />
           </SidebarFooter>
         </Sidebar>

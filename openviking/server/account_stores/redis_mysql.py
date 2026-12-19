@@ -940,7 +940,9 @@ class RedisMySQLAccountStore(AccountStore):
             user_id=user_id,
         )
 
-    async def get_user_key_fingerprint(self, account_id: str, user_id: str) -> str | None:
+    async def get_user_key_fingerprint(
+        self, account_id: str, user_id: str, **selector
+    ) -> str | None:
         return await self._read_mysql(
-            lambda: self._mysql.get_user_key_fingerprint(account_id, user_id)
+            lambda: self._mysql.get_user_key_fingerprint(account_id, user_id, **selector)
         )

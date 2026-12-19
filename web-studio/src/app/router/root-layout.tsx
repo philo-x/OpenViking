@@ -4,6 +4,7 @@ import { RotateCcwIcon, TriangleAlertIcon } from 'lucide-react'
 import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { StudioLoginBoundary } from '#/features/connection/components/studio-login'
 import { AppShell } from '#/app/layouts/app-shell'
 import { CredentialStorageNotice } from '#/features/connection/components/credential-storage-notice'
 import { Button } from '#/shared/ui/button'
@@ -29,9 +30,11 @@ const AppDevtools = import.meta.env.DEV
 export function RootComponent() {
   return (
     <>
-      <AppShell>
-        <Outlet />
-      </AppShell>
+      <StudioLoginBoundary>
+        <AppShell>
+          <Outlet />
+        </AppShell>
+      </StudioLoginBoundary>
       <Toaster />
       <CredentialStorageNotice />
       <DevtoolsSlot />

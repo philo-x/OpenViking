@@ -1,3 +1,4 @@
+import { useStudioKey } from '#/features/oauth/components/studio-key-picker'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -46,6 +47,7 @@ export function CrossDeviceVerifyForm({
     return summary.values?.identity ?? t(summary.labelKey, { ns: 'connection' })
   }, [connection, serverMode, t])
 
+  const studio = useStudioKey()
   const [identityValue, setIdentityValue] = React.useState<IdentityPickerValue>(
     () =>
       connection.apiKey ? { mode: 'current' } : { mode: 'custom', apiKey: '' },
@@ -127,7 +129,7 @@ export function CrossDeviceVerifyForm({
       identityValue,
       connection.apiKey,
     )
-    if (!effectiveKey) {
+    if (!hasAnyKey) {
       setPhase({ kind: 'error', message: t('verify.noApiKey') })
       return
     }
@@ -142,9 +144,15 @@ export function CrossDeviceVerifyForm({
         cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${effectiveKey}`,
+          ...(studio.session
+            ? { 'X-Studio-CSRF': studio.session.csrf }
+            : { Authorization: `Bearer ${effectiveKey}` }),
         },
-        body: JSON.stringify({ code: normalized, decision: 'approve' }),
+        body: JSON.stringify({
+          key_id: studio.id || undefined,
+          code: normalized,
+          decision: 'approve',
+        }),
       })
       if (!resp.ok) {
         const text = await resp.text().catch(() => '')
@@ -164,9 +172,9 @@ export function CrossDeviceVerifyForm({
     }
   }
 
-  const hasAnyKey = Boolean(
-    resolveEffectiveApiKey(identityValue, connection.apiKey),
-  )
+  const hasAnyKey = studio.session
+    ? Boolean(studio.id)
+    : Boolean(resolveEffectiveApiKey(identityValue, connection.apiKey))
 
   if (phase.kind === 'success') {
     return (
@@ -180,7 +188,7 @@ export function CrossDeviceVerifyForm({
 
   return (
     <form onSubmit={(event) => void submit(event)} className="grid gap-5">
-      {!connection.apiKey && !directory.available ? (
+      {!studio.session && !connection.apiKey && !directory.available ? (
         <div className="grid gap-2 rounded-md border border-dashed p-3 text-sm">
           <p>{t('verify.signInRequired')}</p>
           <Button
@@ -196,14 +204,16 @@ export function CrossDeviceVerifyForm({
         </div>
       ) : null}
 
-      <IdentityPicker
-        value={identityValue}
-        onChange={handleIdentityChange}
-        currentApiKey={connection.apiKey}
-        currentIdentityLabel={currentIdentity}
-        directory={directory}
-        disabled={phase.kind === 'verifying'}
-      />
+      {studio.picker || (
+        <IdentityPicker
+          value={identityValue}
+          onChange={handleIdentityChange}
+          currentApiKey={connection.apiKey}
+          currentIdentityLabel={currentIdentity}
+          directory={directory}
+          disabled={phase.kind === 'verifying'}
+        />
+      )}
 
       <Field>
         <FieldLabel htmlFor="ov-oauth-verify-code">

@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import and_, case, delete, exists, func, insert, literal, select, update
+from sqlalchemy import and_, case, delete, exists, func, insert, literal, select, text, update
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import undefer
 
 from openviking.core.identifiers import MAX_IDENTIFIER_LENGTH
 from openviking.server.account_stores.base import AccountStore
@@ -183,6 +184,7 @@ class MySQLAccountStore(AccountStore):
         self._mysql_runtime = runtime or get_shared_mysql_runtime()
         self._mysql_lease = False
         self._engine: AsyncEngine | None = None
+        self._studio_enabled = False
         self._sessions: async_sessionmaker[AsyncSession] | None = None
 
     @staticmethod
@@ -348,7 +350,7 @@ class MySQLAccountStore(AccountStore):
             )
             async with sessions() as session:
                 for model in (Account, User, Group, GroupMember, Credential):
-                    await session.execute(select(*model.__table__.columns).limit(1))
+                    await session.execute(select(model).limit(1))
                 await session.execute(
                     insert(Account)
                     .prefix_with("IGNORE", dialect="mysql")
@@ -422,6 +424,7 @@ class MySQLAccountStore(AccountStore):
     async def _lock_user(self, session: AsyncSession, account, user_id: str):
         user = await session.scalar(
             select(User)
+            .options(*([undefer(User.password_version)] if self._studio_enabled else []))
             .where(
                 User.service_name == self._service_name,
                 User.account_pk == account.account_pk,
@@ -570,21 +573,107 @@ class MySQLAccountStore(AccountStore):
         except IntegrityError as exc:
             raise AlreadyExistsError(account_id, "account") from exc
 
-    async def create_user(self, account_id: str, user_id: str, role: str) -> None:
+    async def enable_studio(self) -> None:
+        async with self._session_factory() as session:
+            try:
+                await session.execute(
+                    select(
+                        User.password_hash, User.password_version, User.password_updated_at
+                    ).limit(0)
+                )
+            except DBAPIError as exc:
+                if getattr(exc.orig, "args", ())[:1] == (1054,):
+                    raise RuntimeError(
+                        "Studio login requires migration 0002_studio_passwords.sql"
+                    ) from exc
+                raise
+            try:
+                await session.execute(select(Credential.name).limit(0))
+            except DBAPIError as exc:
+                if getattr(exc.orig, "args", ())[:1] == (1054,):
+                    raise RuntimeError(
+                        "Studio login requires migration 0003_named_keys.sql"
+                    ) from exc
+                raise
+        self._studio_enabled = True
+
+    def _studio_query(self, account_id, user_id, *columns):
+        return (
+            select(*columns)
+            .select_from(User)
+            .join(Account)
+            .where(
+                Account.service_name == self._service_name,
+                Account.account_id == account_id,
+                Account.deletion_task_id.is_(None),
+                User.service_name == self._service_name,
+                User.user_id == user_id,
+                User.deletion_task_id.is_(None),
+                User.role.in_([Role.USER, Role.ADMIN]),
+            )
+        )
+
+    async def studio_password_hash(self, account_id: str, user_id: str) -> str | None:
+        async with self._session_factory() as session:
+            return await session.scalar(self._studio_query(account_id, user_id, User.password_hash))
+
+    @staticmethod
+    def _binding(user) -> str:
+        return f"{user.user_pk}:{user.password_version}"
+
+    async def studio_binding(
+        self,
+        account_id: str,
+        user_id: str,
+        *,
+        expected: tuple[str, str] | None = None,
+        credential: str | None = None,
+    ) -> tuple[str, str] | None:
+        async with self._transaction() as session:
+            query = self._studio_query(
+                account_id, user_id, User.role, User.user_pk, User.password_version
+            )
+            row = (
+                await session.execute(query.with_for_update() if credential else query)
+            ).one_or_none()
+            if not row:
+                return None
+            current = row.role, self._binding(row)
+            if credential is None:
+                return current
+            if expected != current:
+                return None
+            await session.execute(
+                update(User)
+                .where(User.service_name == self._service_name, User.user_pk == row.user_pk)
+                .values(
+                    password_hash=credential,
+                    password_updated_at=func.utc_timestamp(6),
+                    password_version=row.password_version + 1,
+                )
+            )
+            return row.role, f"{row.user_pk}:{row.password_version + 1}"
+
+    async def create_user(
+        self, account_id: str, user_id: str, role: str, *, credential: str | None = None
+    ) -> None:
         _validate(user_id, validate_user_id, "user_id")
         role = _validate_creation_role(role)
         try:
             async with self._transaction() as session:
                 account = await self._lock_account(session, account_id)
                 self._require_active(account)
-                session.add(
-                    User(
-                        service_name=self._service_name,
-                        account_pk=account.account_pk,
-                        user_id=user_id,
-                        role=role,
-                    )
+                user = User(
+                    service_name=self._service_name,
+                    account_pk=account.account_pk,
+                    user_id=user_id,
+                    role=role,
                 )
+                if credential:
+                    user.password_hash = credential
+                    user.password_updated_at = func.utc_timestamp(6)
+                    user.password_version = 1
+                session.add(user)
                 await session.flush()
         except IntegrityError as exc:
             raise AlreadyExistsError(user_id, "user") from exc
@@ -725,11 +814,13 @@ class MySQLAccountStore(AccountStore):
                     credential.user_pk: credential
                     for credential in (
                         await session.scalars(
-                            select(Credential).where(
+                            select(Credential)
+                            .where(
                                 Credential.service_name == self._service_name,
                                 Credential.user_pk.in_([user.user_pk for user in users]),
                                 Credential.revoked.is_(False),
                             )
+                            .order_by(Credential.active_user_pk, Credential.sequence)
                         )
                     )
                 }
@@ -737,7 +828,11 @@ class MySQLAccountStore(AccountStore):
         for user in users:
             row: UserSummary = {"user_id": user.user_id, "role": user.role}
             if credential := credentials.get(user.user_pk):
-                api_key = self._decrypt_credential(account_id, user.user_id, credential.material)
+                api_key = (
+                    self._decrypt_credential(account_id, user.user_id, credential.material)
+                    if credential.active_user_pk is not None
+                    else None
+                )
                 if api_key is None:
                     row["key_prefix"] = credential.prefix
                 else:
@@ -764,6 +859,17 @@ class MySQLAccountStore(AccountStore):
                 )
             if role != Role.ADMIN:
                 await self._protect_last_admin(session, account, user)
+            # A migrated database may also be managed while password login is
+            # switched off. Do not carry an old password into a different role.
+            if user.role != role and (
+                self._studio_enabled
+                or await session.scalar(
+                    text("SHOW COLUMNS FROM ov_accounts_users LIKE 'password_version'")
+                )
+            ):
+                user.password_hash = None
+                user.password_updated_at = func.utc_timestamp(6)
+                user.password_version = User.password_version + 1
             user.role = role
 
     async def ensure_trusted_identities(self, identities: dict[str, set[str]]) -> dict[str, int]:
@@ -1228,6 +1334,80 @@ class MySQLAccountStore(AccountStore):
             # The membership foreign key cascades deletion without removing users.
             await session.delete(group)
 
+    def _rotate_credential(self, row, account_id, user_id, key):
+        row.material = self._encode_credential(account_id, user_id, key)
+        row.lookup_digest = _credential_digest(key)
+        row.prefix = key[:8]
+        row.version += 1
+        row.created_at = func.utc_timestamp(6)
+
+    async def personal_keys(
+        self, account_id, user_id, binding, action, *, key_id=None, name=None, key=None
+    ):
+        async with self._transaction() as session:
+            account = await self._lock_account(session, account_id)
+            self._require_active(account)
+            user = await self._lock_user(session, account, user_id)
+            self._require_active(user)
+            if binding != self._binding(user):
+                raise UnauthenticatedError("Studio session expired")
+            criteria = (
+                Credential.service_name == self._service_name,
+                Credential.user_pk == user.user_pk,
+            )
+            active = select(Credential).where(*criteria, Credential.revoked.is_(False))
+            if action == "list":
+                rows = (
+                    await session.execute(
+                        active.add_columns(Credential.name).order_by(Credential.sequence)
+                    )
+                ).all()
+                return [
+                    {
+                        "id": r.credential_id,
+                        "name": label,
+                        "created_at": _utc_isoformat(r.created_at),
+                        "prefix": r.prefix,
+                        "revealable": self._credential_cipher is not None
+                        and r.material.startswith(_ENCRYPTED_CREDENTIAL_PREFIX),
+                    }
+                    for r, label in rows
+                ]
+            if action == "create":
+                sequence = await session.scalar(
+                    select(func.coalesce(func.max(Credential.sequence), 0)).where(*criteria)
+                )
+                row = self._new_credential(
+                    account_id, user_id, user.user_pk, key, sequence=sequence + 1
+                )
+                row.name = name
+                # Only the legacy credential slot may be returned in admin user summaries.
+                row.active_user_pk = None
+                session.add(row)
+            else:
+                row = await session.scalar(
+                    active.where(Credential.credential_id == key_id).with_for_update()
+                )
+                if not row:
+                    raise NotFoundError(key_id, "API key")
+                if action == "rename":
+                    row.name = name
+                    row.active_user_pk = None
+                elif action == "reveal":
+                    value = self._decrypt_credential(account_id, user_id, row.material)
+                    if not value:
+                        raise FailedPreconditionError("This key cannot be revealed")
+                    return {"api_key": value}
+                elif action == "rotate":
+                    row.active_user_pk = None
+                    self._rotate_credential(row, account_id, user_id, key)
+                elif action == "revoke":
+                    row.revoked = True
+                    row.revoked_at = func.utc_timestamp(6)
+                    row.active_user_pk = None
+                    row.version += 1
+            return {"id": row.credential_id, "api_key": key}
+
     async def replace_active_user_api_key(
         self,
         account_id: str,
@@ -1241,21 +1421,44 @@ class MySQLAccountStore(AccountStore):
             self._require_active(account)
             user = await self._lock_user(session, account, user_id)
             self._require_active(user)
+            active = list(
+                (
+                    await session.scalars(
+                        select(Credential)
+                        .where(
+                            Credential.service_name == self._service_name,
+                            Credential.user_pk == user.user_pk,
+                            Credential.revoked.is_(False),
+                        )
+                        .with_for_update()
+                    )
+                ).all()
+            )
+            multiple = len(active) > 1
             if expected_api_key is not None:
-                # A locking read observes the current credential, even when a
-                # concurrent reset committed after request authentication.
-                current = await session.scalar(
-                    select(Credential.credential_id)
-                    .where(
+                active = [
+                    row
+                    for row in active
+                    if row.lookup_digest == _credential_digest(expected_api_key)
+                ]
+                if not active:
+                    raise UnauthenticatedError("API key is no longer active")
+            if len(active) > 1:
+                raise FailedPreconditionError("Select an API key to rotate")
+            if active and (multiple or self._studio_enabled or active[0].active_user_pk is None):
+                # Preserve the selected key's name and identity, even on the legacy endpoint.
+                if await session.scalar(
+                    select(Credential.credential_id).where(
                         Credential.service_name == self._service_name,
                         Credential.user_pk == user.user_pk,
                         Credential.revoked.is_(False),
-                        Credential.lookup_digest == _credential_digest(expected_api_key),
+                        Credential.credential_id != active[0].credential_id,
+                        Credential.lookup_digest == _credential_digest(api_key),
                     )
-                    .with_for_update()
-                )
-                if current is None:
-                    raise UnauthenticatedError("API key is no longer active")
+                ):
+                    raise AlreadyExistsError(user_id, "API key")
+                self._rotate_credential(active[0], account_id, user_id, api_key)
+                return
             sequence = await session.scalar(
                 select(func.coalesce(func.max(Credential.sequence), 0)).where(
                     Credential.service_name == self._service_name,
@@ -1469,10 +1672,12 @@ class MySQLAccountStore(AccountStore):
                 )
             )
 
-    async def get_user_key_fingerprint(self, account_id: str, user_id: str) -> str | None:
+    async def get_user_key_fingerprint(
+        self, account_id: str, user_id: str, *, api_key=None, key_id=None, fingerprint=None
+    ) -> str | None:
         async with self._session_factory() as session:
-            material = await session.scalar(
-                select(Credential.material)
+            rows = await session.execute(
+                select(Credential.material, Credential.credential_id, Credential.lookup_digest)
                 .join(
                     User,
                     and_(
@@ -1496,4 +1701,14 @@ class MySQLAccountStore(AccountStore):
                     User.deletion_task_id.is_(None),
                 )
             )
-        return hashlib.sha256(material.encode()).hexdigest() if material else None
+        matches = []
+        for material, cid, lookup in rows:
+            fp = hashlib.sha256(material.encode()).hexdigest()
+            if api_key and lookup != _credential_digest(api_key):
+                continue
+            if key_id and cid != key_id:
+                continue
+            if fingerprint and not hmac.compare_digest(fp, fingerprint):
+                continue
+            matches.append(fp)
+        return matches[0] if len(matches) == 1 else None

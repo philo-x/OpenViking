@@ -22,6 +22,9 @@ CREATE TABLE `ov_accounts_users` (
     account_pk BIGINT NOT NULL,
     user_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,
     `role` VARCHAR(16) NOT NULL,
+    `password_hash` VARCHAR(255) NULL,
+    `password_updated_at` DATETIME(6) NULL,
+    `password_version` BIGINT NOT NULL DEFAULT 0,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     deletion_task_id VARCHAR(64) NULL,
     deletion_owner_account_id VARCHAR(255) COLLATE utf8mb4_bin NULL,
@@ -87,14 +90,13 @@ CREATE TABLE `ov_accounts_credentials` (
     sequence BIGINT NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     revoked_at DATETIME(6) NULL,
+    name VARCHAR(64) NULL,
     active_user_pk BIGINT NULL,
     PRIMARY KEY (credential_id),
     CONSTRAINT fk_ov_accounts_credential_user
         FOREIGN KEY (service_name, user_pk)
         REFERENCES `ov_accounts_users` (service_name, user_pk)
         ON DELETE CASCADE,
-    CONSTRAINT uq_ov_accounts_active_credential
-        UNIQUE (service_name, active_user_pk),
     INDEX ix_ov_accounts_credential_lookup
         (service_name, lookup_digest, revoked, user_pk),
     INDEX ix_ov_accounts_credential_history

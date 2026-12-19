@@ -30,7 +30,7 @@ export default {
   connectionHint: 'Connect and verify an OpenViking service.',
 
   verifiedManagement:
-    'Management access verified. Open Users to create a User API Key.',
+    'Management access verified. Open Users to add users and assign roles.',
   brand: 'OpenViking Studio',
   invalidService:
     'This address did not return valid OpenViking service information.',

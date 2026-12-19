@@ -3,16 +3,20 @@
 """File-backed account and API key store over the AGFS registry layout."""
 
 import asyncio
+import base64
 import copy
 import fnmatch
 import hashlib
 import hmac
 import json
+import secrets
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
+from cryptography.exceptions import InvalidTag
 from typing_extensions import deprecated
 
 from openviking.concurrency import AsyncSemaphore
@@ -142,6 +146,8 @@ class FileStore(AccountStore):
         # Serializes all mutations made by the unified manager in this process.
         # File locks remain responsible for inter-instance coordination.
         self._mutation_lock = AsyncSemaphore(1)
+        self.key_cipher = None
+        self.on_studio_revoke: Callable[[str], None] | None = None
         self._deletion_lock = AsyncSemaphore(1)
 
     @property
@@ -351,14 +357,16 @@ class FileStore(AccountStore):
 
             if self._api_key_hashing_enabled and allow_migration:
                 for user_id, user_info in users.items():
-                    key_or_hash = user_info.get("key", "")
-                    if not key_or_hash or key_or_hash.startswith("$argon2"):
+                    changed = False
+                    for record in user_info.get("keys", [user_info]):
+                        key_or_hash = record.get("key", "")
+                        if not key_or_hash or key_or_hash.startswith("$argon2"):
+                            continue
+                        record["key"] = self._hash_api_key(key_or_hash)
+                        record["key_prefix"] = self._get_key_prefix(key_or_hash)
+                        changed = True
+                    if not changed:
                         continue
-                    # Migrate plaintext to hashed and persist.
-                    stored_key = self._hash_api_key(key_or_hash)
-                    key_prefix = self._get_key_prefix(key_or_hash)
-                    user_info["key"] = stored_key
-                    user_info["key_prefix"] = key_prefix
                     await self._save_users_json(account_id, {user_id: user_info})
                     logger.info("Migrated API key for user %s in account %s", user_id, account_id)
             account_key_indexes[account_id] = self._build_account_key_index(account_id, users)
@@ -457,7 +465,14 @@ class FileStore(AccountStore):
             raise NotFoundError(account_id, "account")
 
         await self._save_accounts_json(delete_account_ids={account_id})
+        account = self._accounts[account_id]
         self._discard_account_state(account_id)
+        for user in account.users.values():
+            self._revoke_studio(user.get("studio_id"))
+
+    def _revoke_studio(self, binding: str | None) -> None:
+        if binding and self.on_studio_revoke:
+            self.on_studio_revoke(binding)
 
     async def _create_user_identity(
         self,
@@ -466,6 +481,7 @@ class FileStore(AccountStore):
         role: str = "user",
         *,
         api_key: str | None = None,
+        studio_id: str | None = None,
     ) -> None:
         """Create a user, optionally including its initial API key."""
         resolved_role = validate_account_user_creation_role(role)
@@ -481,6 +497,8 @@ class FileStore(AccountStore):
             raise AlreadyExistsError(user_id, "user")
 
         user_info = {"role": resolved_role}
+        if studio_id:
+            user_info["studio_id"] = studio_id
         if api_key is not None:
             stored_key = self._hash_api_key(api_key) if self._api_key_hashing_enabled else api_key
             user_info["key"] = stored_key
@@ -497,13 +515,123 @@ class FileStore(AccountStore):
             account.users.pop(user_id, None)
             raise
 
+    @staticmethod
+    def _keys(user):
+        if "keys" in user:
+            return user["keys"]
+        if not user.get("key"):
+            return []
+        # Only migrate the old record on a successful mutation.
+        return [
+            {
+                "id": hashlib.sha256(user["key"].encode()).hexdigest()[:32],
+                "name": None,
+                "key": user["key"],
+                "key_prefix": user.get("key_prefix") or user["key"][:8],
+                "created_at": user.get("created_at"),
+            }
+        ]
+
+    async def personal_keys(
+        self, account_id, user_id, binding, action, *, key_id=None, name=None, key=None
+    ):
+        self._require_writable()
+        async with self._mutation_lock:
+            self._check_studio_binding(account_id, user_id, binding)
+            return await self._edit_keys(
+                account_id, user_id, action, key_id=key_id, name=name, key=key
+            )
+
+    async def _edit_keys(
+        self,
+        account_id,
+        user_id,
+        action,
+        *,
+        key_id=None,
+        name=None,
+        key=None,
+        expected_api_key=None,
+    ):
+        original = self._accounts[account_id].users[user_id]
+        if action == "list":
+            return [
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "created_at": r.get("created_at"),
+                    "prefix": r["key_prefix"],
+                    "revealable": bool(r.get("sealed")) or not r["key"].startswith("$argon2"),
+                }
+                for r in self._keys(original)
+            ]
+        user = copy.deepcopy(original)
+        keys = self._keys(user)
+        if action == "create":
+            row = {"id": secrets.token_hex(16), "name": name}
+            keys.append(row)
+        else:
+            if expected_api_key:
+                for candidate in keys:
+                    if await self._key_matches(candidate["key"], expected_api_key):
+                        key_id = candidate["id"]
+                        break
+                else:
+                    raise UnauthenticatedError("API key is no longer active")
+            if key_id is None:
+                if len(keys) != 1:
+                    raise FailedPreconditionError("Select an API key")
+                key_id = keys[0]["id"]
+            row = next((r for r in keys if r["id"] == key_id), None)
+            if not row:
+                raise NotFoundError(key_id, "API key")
+        aad = f"{account_id}\0{user_id}\0{row['id']}".encode()
+        if action == "reveal":
+            if not row["key"].startswith("$argon2"):
+                return {"api_key": row["key"]}
+            if row.get("sealed"):
+                payload = base64.b64decode(row["sealed"])
+                try:
+                    return {
+                        "api_key": self.key_cipher()
+                        .decrypt(payload[:12], payload[12:], aad)
+                        .decode()
+                    }
+                except InvalidTag:
+                    pass
+            raise FailedPreconditionError("This key cannot be revealed")
+        if action in ("create", "rotate"):
+            if action == "rotate":
+                for other in keys:
+                    if other is not row and await self._key_matches(other["key"], key):
+                        raise AlreadyExistsError(user_id, "API key")
+            row.update(
+                key=await asyncio.to_thread(self._hash_api_key, key),
+                key_prefix=key[:8],
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+            row.pop("sealed", None)
+            if self.key_cipher:
+                nonce = secrets.token_bytes(12)
+                row["sealed"] = base64.b64encode(
+                    nonce + self.key_cipher().encrypt(nonce, key.encode(), aad)
+                ).decode()
+        elif action == "rename":
+            row["name"] = name
+        elif action == "revoke":
+            keys.remove(row)
+        user.pop("key", None)
+        user.pop("key_prefix", None)
+        user["keys"] = keys
+        await self._save_users_json(account_id, {user_id: user}, expected_user=(user_id, original))
+        return {"id": row["id"], "api_key": key}
+
     async def _set_user_key(
         self,
         account_id: str,
         user_id: str,
         api_key: str,
         *,
-        rotate: bool,
         expected_api_key: str | None = None,
     ) -> None:
         """Persist one credential in the legacy user record."""
@@ -516,58 +644,25 @@ class FileStore(AccountStore):
             raise NotFoundError(user_id, "user")
         if user_info.get("deletion"):
             raise FailedPreconditionError("User deletion is in progress")
-        if user_info.get("key") and not rotate:
-            raise AlreadyExistsError(user_id, "API key")
+        if "keys" in user_info and (user_info["keys"] or expected_api_key):
+            await self._edit_keys(
+                account_id, user_id, "rotate", key=api_key, expected_api_key=expected_api_key
+            )
+            return
 
         material = self._hash_api_key(api_key) if self._api_key_hashing_enabled else api_key
-        old_user_info = copy.deepcopy(user_info)
-        self._remove_key_index_entry(account_id, user_id, old_user_info)
-        user_info["key"] = material
+        updated = {**user_info, "key": material}
+        updated.pop("keys", None)
         if material.startswith("$argon2"):
-            user_info["key_prefix"] = self._get_key_prefix(api_key)
+            updated["key_prefix"] = self._get_key_prefix(api_key)
         else:
-            user_info.pop("key_prefix", None)
-        try:
-            await self._save_users_json(
-                account_id,
-                {user_id: user_info},
-                expected_api_keys={user_id: expected_api_key}
-                if expected_api_key is not None
-                else None,
-            )
-        except Exception:
-            account.users[user_id] = old_user_info
-            self._account_key_indexes[account_id] = self._build_account_key_index(
-                account_id, account.users
-            )
-            raise
-
-    async def _revoke_user_keys(self, account_id: str, user_id: str | None = None) -> None:
-        """Remove matching credentials from legacy user records."""
-        account = self._accounts.get(account_id)
-        if account is None:
-            return
-        targets = [user_id] if user_id is not None else list(account.users)
-        updates = {}
-        originals = {}
-        for target in targets:
-            user_info = account.users.get(target)
-            if user_info is None or not user_info.get("key"):
-                continue
-            originals[target] = copy.deepcopy(user_info)
-            self._remove_key_index_entry(account_id, target, user_info)
-            user_info["key"] = ""
-            user_info.pop("key_prefix", None)
-            updates[target] = user_info
-        if updates:
-            try:
-                await self._save_users_json(account_id, updates)
-            except Exception:
-                account.users.update(originals)
-                self._account_key_indexes[account_id] = self._build_account_key_index(
-                    account_id, account.users
-                )
-                raise
+            updated.pop("key_prefix", None)
+        await self._save_users_json(
+            account_id,
+            {user_id: updated},
+            expected_api_keys={user_id: expected_api_key} if expected_api_key is not None else None,
+            expected_user=(user_id, user_info),
+        )
 
     async def ensure_trusted_identities(self, identities: Dict[str, set[str]]) -> dict[str, int]:
         """Merge trusted identities into the registry without creating API keys."""
@@ -727,6 +822,7 @@ class FileStore(AccountStore):
                 "owner_user_id": owner_user_id,
             }
             user_info["deletion"] = deletion
+            user_info.pop("keys", None)
             user_info["key"] = ""
             user_info.pop("key_prefix", None)
             try:
@@ -830,6 +926,7 @@ class FileStore(AccountStore):
             if groups != old_groups:
                 account.groups = groups
                 self._rebuild_account_group_index(account_id)
+            self._revoke_studio(user_info.get("studio_id"))
             return True
 
     def _get_deletion(self, account_id: str, user_id: str | None = None) -> Optional[dict]:
@@ -870,23 +967,13 @@ class FileStore(AccountStore):
                 "GLOBAL identities cannot change roles; delete and recreate instead."
             )
 
+        revoked = None
+        if account.users[user_id].get("role") != resolved_role:
+            revoked = account.users[user_id].pop("studio_id", None)
         account.users[user_id]["role"] = resolved_role
 
-        # Update role in prefix index
-        user_info = account.users[user_id]
-        key_or_hash = user_info.get("key", "")
-        if key_or_hash:
-            # Get key_prefix - if not in user_info, compute from key
-            key_prefix = user_info.get("key_prefix", "")
-            if not key_prefix:
-                key_prefix = self._get_key_prefix(key_or_hash)
-
-            for entry in self._account_key_indexes.get(account_id, {}).get(key_prefix, []):
-                if entry.user_id == user_id:
-                    entry.role = resolved_role
-                    break
-
         await self._save_users_json(account_id, {user_id: account.users[user_id]})
+        self._revoke_studio(revoked)
 
     def _get_accounts(
         self,
@@ -978,7 +1065,7 @@ class FileStore(AccountStore):
             )
             account_total += 1
             manager_count += user_role in {"admin", "root"}
-            key_count += visible_key
+            key_count += visible_key + (len(user_info.get("keys", [])) if expose_key else 0)
 
             if name_filter and not fnmatch.fnmatch(user_id, name_filter):
                 continue
@@ -991,6 +1078,8 @@ class FileStore(AccountStore):
                 continue
 
             user_data = {"user_id": user_id, "role": user_role}
+            if expose_key and user_info.get("keys"):
+                user_data["key_prefix"] = user_info["keys"][0]["key_prefix"]
             if visible_key:
                 if key.startswith("$argon2"):
                     user_data["key_prefix"] = user_info["key_prefix"]
@@ -1164,18 +1253,13 @@ class FileStore(AccountStore):
         self._rebuild_account_group_index(account_id)
 
     def _remove_key_index_entry(self, account_id: str, user_id: str, user_info: dict) -> None:
-        key_or_hash = user_info.get("key", "")
-        if not key_or_hash:
-            return
-        key_prefix = user_info.get("key_prefix", "") or self._get_key_prefix(key_or_hash)
-        key_index = self._account_key_indexes.get(account_id, {})
-        if key_prefix not in key_index:
-            return
-        key_index[key_prefix] = [
-            entry for entry in key_index[key_prefix] if entry.user_id != user_id
-        ]
-        if not key_index[key_prefix]:
-            del key_index[key_prefix]
+        index = self._account_key_indexes.get(account_id, {})
+        for row in self._keys(user_info):
+            prefix = row["key_prefix"]
+            if prefix in index:
+                index[prefix] = [entry for entry in index[prefix] if entry.user_id != user_id]
+                if not index[prefix]:
+                    del index[prefix]
 
     def _get_key_prefix(self, api_key: str) -> str:
         """Extract API Key prefix for indexing."""
@@ -1251,21 +1335,18 @@ class FileStore(AccountStore):
         """Build one account's complete index without traversing other accounts."""
         prefix_index: Dict[str, list[UserKeyEntry]] = {}
         for user_id, user_info in users.items():
-            key_or_hash = user_info.get("key", "")
-            if not key_or_hash:
-                continue
-            key_prefix = user_info.get("key_prefix", "") or self._get_key_prefix(key_or_hash)
-            if not key_prefix:
-                continue
-            prefix_index.setdefault(key_prefix, []).append(
-                UserKeyEntry(
-                    account_id=account_id,
-                    user_id=user_id,
-                    role=Role(user_info.get("role", "user")),
-                    key_or_hash=key_or_hash,
-                    is_hashed=key_or_hash.startswith("$argon2"),
+            for row in self._keys(user_info):
+                key_or_hash = row["key"]
+                key_prefix = row["key_prefix"]
+                prefix_index.setdefault(key_prefix, []).append(
+                    UserKeyEntry(
+                        account_id=account_id,
+                        user_id=user_id,
+                        role=Role(user_info.get("role", "user")),
+                        key_or_hash=key_or_hash,
+                        is_hashed=key_or_hash.startswith("$argon2"),
+                    )
                 )
-            )
         return prefix_index
 
     async def _read_accounts_for_update(self) -> dict:
@@ -1324,6 +1405,7 @@ class FileStore(AccountStore):
         reject_existing_user_ids: set[str] | None = None,
         replace_existing: bool = False,
         expected_api_keys: dict[str, str] | None = None,
+        expected_user: tuple[str, dict] | None = None,
         lease_ref: object | None = None,
     ) -> None:
         """Merge targeted user mutations, or initialize a newly created account."""
@@ -1353,6 +1435,8 @@ class FileStore(AccountStore):
                     current_user.get("key", ""), expected_key
                 ):
                     raise UnauthenticatedError("API key is no longer active")
+            if expected_user and users.get(expected_user[0]) != expected_user[1]:
+                raise FailedPreconditionError("User changed, refresh before retrying")
             if updated_users is None:
                 account = self._accounts.get(account_id)
                 if account is None:
@@ -1436,6 +1520,32 @@ class FileStore(AccountStore):
         user = account.users.get(user_id)
         return UserSummary(user_id=user_id, role=user.get("role", Role.USER)) if user else None
 
+    async def studio_binding(
+        self,
+        account_id: str,
+        user_id: str,
+        *,
+        expected: tuple[str, str] | None = None,
+        credential: str | None = None,
+    ) -> tuple[str, str] | None:
+        """Switch to an already persisted password file under the identity lock."""
+        async with self._mutation_lock:
+            account = self._accounts.get(account_id)
+            if not account or account.deletion:
+                return None
+            user = account.users.get(user_id)
+            if not user or user.get("deletion") or user.get("role") not in (Role.USER, Role.ADMIN):
+                return None
+            role = user["role"]
+            if credential is not None:
+                self._require_writable()
+                if (role, user.get("studio_id", "")) != expected:
+                    return None
+                updated = {**user, "studio_id": credential}
+                await self._save_users_json(account_id, {user_id: updated})
+                user = updated
+            return role, user.get("studio_id", "")
+
     async def get_user_membership(self, account_id: str, user_id: str) -> UserSummary | None:
         """Refresh-first point read, symmetric with ``get_account``.
 
@@ -1488,10 +1598,12 @@ class FileStore(AccountStore):
             await self._refresh_accounts_for_management_read_unlocked()
             await self._create_account_identity(account_id, admin_user_id, lease_ref=lease_ref)
 
-    async def create_user(self, account_id: str, user_id: str, role: str) -> None:
+    async def create_user(
+        self, account_id: str, user_id: str, role: str, *, credential: str | None = None
+    ) -> None:
         self._require_writable()
         async with self._mutation_lock:
-            await self._create_user_identity(account_id, user_id, role)
+            await self._create_user_identity(account_id, user_id, role, studio_id=credential)
 
     async def create_user_with_api_key(
         self,
@@ -1678,7 +1790,6 @@ class FileStore(AccountStore):
                 account_id,
                 user_id,
                 api_key,
-                rotate=True,
                 expected_api_key=expected_api_key,
             )
 
@@ -1720,17 +1831,47 @@ class FileStore(AccountStore):
                     return entry.account_id, entry.user_id
         return None
 
+    def _check_studio_binding(self, account_id: str, user_id: str, binding: str) -> None:
+        account = self._accounts.get(account_id)
+        user = account.users.get(user_id) if account and not account.deletion else None
+        if not user or user.get("deletion") or user.get("studio_id") != binding:
+            raise UnauthenticatedError("Studio session expired")
+
     async def revoke_active_api_keys(self, account_id: str, user_id: str | None = None) -> None:
         self._require_writable()
         async with self._mutation_lock:
-            await self._revoke_user_keys(account_id, user_id)
+            account = self._accounts.get(account_id)
+            if account is None:
+                return
+            updates = {}
+            for target, info in account.users.items():
+                if user_id is not None and target != user_id:
+                    continue
+                if self._keys(info):
+                    updated = {**info, "key": ""}
+                    updated.pop("keys", None)
+                    updated.pop("key_prefix", None)
+                    updates[target] = updated
+            if updates:
+                await self._save_users_json(account_id, updates)
 
-    async def get_user_key_fingerprint(self, account_id: str, user_id: str) -> str | None:
+    async def get_user_key_fingerprint(
+        self, account_id: str, user_id: str, *, api_key=None, key_id=None, fingerprint=None
+    ) -> str | None:
         account = self._accounts.get(account_id)
         if account is None or account.deletion is not None:
             return None
         user = account.users.get(user_id)
         if user is None or user.get("deletion"):
             return None
-        material = user.get("key", "")
-        return hashlib.sha256(material.encode()).hexdigest() if material else None
+        matches = []
+        for row in self._keys(user):
+            fp = hashlib.sha256(row["key"].encode()).hexdigest()
+            if key_id and key_id != row["id"]:
+                continue
+            if fingerprint and not hmac.compare_digest(fp, fingerprint):
+                continue
+            if api_key and not await self._key_matches(row["key"], api_key):
+                continue
+            matches.append(fp)
+        return matches[0] if len(matches) == 1 else None

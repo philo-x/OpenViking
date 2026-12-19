@@ -15,6 +15,7 @@ from openviking.server.store_assembly import build_api_key_manager
 from openviking_cli.exceptions import PermissionDeniedError, UnauthenticatedError
 
 _API_KEY_ROOT_ALLOWED_PATHS = {
+    "/api/v1/studio-auth/reset-password",
     "/api/v1/system/status",
     "/api/v1/system/wait",
     "/api/v1/debug/health",
@@ -41,10 +42,11 @@ def _remove_header(request: Request, name: bytes) -> None:
     Starlette's Headers object is immutable; we mutate the raw scope list
     so downstream middleware and handlers do not see the header.
     """
-    scope_headers = request.scope.get("headers", [])
-    request.scope["headers"] = [
-        (key, value) for key, value in scope_headers if key.lower() != name.lower()
-    ]
+    if name.decode("ascii") not in request.headers:
+        return
+    # Starlette caches a view of this list. Replacing it leaves stale assertions.
+    scope_headers = request.scope["headers"]
+    scope_headers[:] = [(key, value) for key, value in scope_headers if key.lower() != name.lower()]
 
 
 class ApiKeyAuthPlugin(AuthPlugin):
@@ -69,6 +71,16 @@ class ApiKeyAuthPlugin(AuthPlugin):
         manager = request.app.state.api_key_manager
 
         if not api_key:
+            studio = getattr(request.app.state, "studio_login", None)
+            if (
+                studio
+                and "authorization" not in request.headers
+                and "x-api-key" not in request.headers
+            ):
+                identity = await studio.resolve(request)
+                _remove_header(request, b"x-openviking-account")
+                _remove_header(request, b"x-openviking-user")
+                return identity
             raise UnauthenticatedError("Missing API Key when resolving identity.")
 
         # OAuth 2.1 fast path
@@ -127,7 +139,7 @@ class ApiKeyAuthPlugin(AuthPlugin):
         recorded_fp = record.authorizing_key_fp
         manager = request.app.state.api_key_manager
         current_fp = await manager.get_user_key_fingerprint(
-            record.account_id, record.user_id
+            record.account_id, record.user_id, fingerprint=recorded_fp
         )
         if not recorded_fp or not current_fp or not hmac.compare_digest(recorded_fp, current_fp):
             raise UnauthenticatedError(
@@ -189,6 +201,14 @@ class ApiKeyAuthPlugin(AuthPlugin):
             issue_user_keys=True,
         )
         await manager.load()
+        if getattr(app.state, "studio_login", None) is not None:
+            try:
+                await manager.enable_studio(
+                    app.state.studio_login.remove_binding, app.state.studio_login.key_cipher
+                )
+            except Exception:
+                await manager.close()
+                raise
         self._api_key_manager = manager
         app.state.api_key_manager = manager
 

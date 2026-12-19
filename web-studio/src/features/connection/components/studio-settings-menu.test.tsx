@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { StudioAccountMenu } from './studio-account-menu'
 import { StudioSettingsMenu } from '#/features/connection/components/studio-settings-menu'
+import { StudioAuthContext } from '#/features/connection/lib/studio-session'
 import { readPreferredMode } from '#/features/connection/lib/studio-mode'
 import {
   cleanup,
@@ -40,7 +42,8 @@ vi.mock('#/features/connection/hooks/use-app-connection', () => ({
     connectionRole: state.role,
   }),
 }))
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   useTranslation: () => ({
     t: (key: string) => key,
     i18n: { language: 'en', changeLanguage: state.changeLanguage },
@@ -98,11 +101,42 @@ it('shows saved local connections and preferences without exposing credentials',
       .getByRole('button', { name: 'studioSettings.open' })
       .getAttribute('title'),
   ).toBe('alice')
-  expect(screen.queryByText('API Key')).toBeNull()
+  expect(screen.getByRole('button', { name: 'apiKey.title' })).toBeTruthy()
   expect(screen.queryByRole('switch')).toBeNull()
   expect(document.body.textContent).not.toContain('user-key')
   expect(document.body.textContent).not.toContain('root-key')
   expect(state.activateProfile).not.toHaveBeenCalled()
+})
+it('keeps private settings out of the profile menu', async () => {
+  const session = {
+    account_id: 'team',
+    user_id: 'alice',
+    role: 'user' as const,
+    csrf: 'csrf',
+  }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const logout = vi.fn()
+  vi.stubGlobal('fetch', request)
+  try {
+    render(
+      <StudioAuthContext.Provider value={{ session, logout }}>
+        <StudioSettingsMenu canManage={false} managementMode={false} />
+      </StudioAuthContext.Provider>,
+    )
+    expect(screen.queryByText('login.personal')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'studioSettings.open' }))
+    expect(screen.getByText('studioSettings.language')).toBeTruthy()
+    expect(screen.getByText('studioSettings.theme')).toBeTruthy()
+    expect(request).not.toHaveBeenCalled()
+    expect(screen.queryByText('login.personal')).toBeNull()
+    expect(screen.queryByText('login.change')).toBeNull()
+    fireEvent.click(screen.getByText('login.signOut'))
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 it('activates a saved connection and closes the preferences menu', () => {
   openMenu()
@@ -213,4 +247,89 @@ it('does not offer administration preferences to a user connection', () => {
       .getByRole('link', { name: 'studioSettings.manageConnections' })
       .getAttribute('href'),
   ).toBe('/settings')
+})
+
+it('loads named keys on tab selection and reveals only the selected key', async () => {
+  const session = {
+    account_id: 'team',
+    user_id: 'alice',
+    role: 'user' as const,
+    csrf: 'csrf',
+  }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json([
+        { id: 'first', name: 'SDK', prefix: 'abc', revealable: true },
+        { id: 'second', name: 'Testing', prefix: 'def', revealable: true },
+      ]),
+    )
+    .mockResolvedValueOnce(Response.json({ api_key: 'visible-key' }))
+  vi.stubGlobal('fetch', request)
+  try {
+    render(
+      <StudioAuthContext.Provider value={{ session, logout: vi.fn() }}>
+        <StudioAccountMenu />
+      </StudioAuthContext.Provider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'login.settings' }))
+    await screen.findByLabelText('login.newPassword')
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('login.apiKey'))
+    await screen.findByText('Testing')
+    expect(screen.queryByText('visible-key')).toBeNull()
+    fireEvent.click(screen.getAllByLabelText('login.reveal')[1])
+    await screen.findByText('visible-key')
+    expect(request.mock.calls[1][0]).toBe(
+      '/api/v1/studio-auth/keys/second/reveal',
+    )
+    fireEvent.click(screen.getByLabelText('login.hide'))
+    await vi.waitFor(() => expect(screen.queryByText('visible-key')).toBeNull())
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps a new key available when the follow-up list request fails', async () => {
+  const session = {
+    account_id: 'team',
+    user_id: 'alice',
+    role: 'user' as const,
+    csrf: 'csrf',
+  }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json({ id: 'abc', api_key: 'new-secret' }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      Response.json([
+        { id: 'abc', name: 'SDK', prefix: 'test', revealable: false },
+      ]),
+    )
+  vi.stubGlobal('fetch', request)
+  try {
+    render(
+      <StudioAuthContext.Provider value={{ session, logout: vi.fn() }}>
+        <StudioAccountMenu />
+      </StudioAuthContext.Provider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'login.settings' }))
+    fireEvent.click(await screen.findByText('login.apiKey'))
+    await screen.findByText('login.noKeys')
+    fireEvent.click(screen.getByText('login.createKey'))
+    const name = screen.getByLabelText('login.keyName')
+    fireEvent.change(name, { target: { value: 'SDK' } })
+    fireEvent.submit(name.closest('form')!)
+    await screen.findByText('login.listFailed')
+    expect(screen.getByText('new-secret')).toBeTruthy()
+    fireEvent.click(screen.getByText('login.back'))
+    await screen.findByText('SDK')
+    expect(screen.getByText('new-secret')).toBeTruthy()
+    expect(
+      request.mock.calls.filter(([, options]) => options.method === 'POST'),
+    ).toHaveLength(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

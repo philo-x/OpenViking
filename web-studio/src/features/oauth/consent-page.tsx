@@ -1,3 +1,4 @@
+import { useStudioKey } from '#/features/oauth/components/studio-key-picker'
 import { useSearch } from '@tanstack/react-router'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -55,6 +56,7 @@ export function ConsentPage() {
 
   const [pendingInfo, setPendingInfo] = React.useState<PendingInfo | null>(null)
   const [phase, setPhase] = React.useState<Phase>({ kind: 'loading' })
+  const studio = useStudioKey()
   const [identityValue, setIdentityValue] = React.useState<IdentityPickerValue>(
     () =>
       connection.apiKey ? { mode: 'current' } : { mode: 'custom', apiKey: '' },
@@ -200,7 +202,7 @@ export function ConsentPage() {
       identityValue,
       connection.apiKey,
     )
-    if (decision === 'approve' && !effectiveKey) {
+    if (decision === 'approve' && !hasAnyKey) {
       setPhase({ kind: 'error', message: t('consent.noApiKey') })
       return
     }
@@ -211,9 +213,17 @@ export function ConsentPage() {
         cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
-          ...(effectiveKey ? { Authorization: `Bearer ${effectiveKey}` } : {}),
+          ...(studio.session
+            ? { 'X-Studio-CSRF': studio.session.csrf }
+            : effectiveKey
+              ? { Authorization: `Bearer ${effectiveKey}` }
+              : {}),
         },
-        body: JSON.stringify({ pending_id: pending, decision }),
+        body: JSON.stringify({
+          key_id: studio.id || undefined,
+          pending_id: pending,
+          decision,
+        }),
       })
       if (!resp.ok) {
         const text = await resp.text().catch(() => '')
@@ -240,9 +250,9 @@ export function ConsentPage() {
     pendingInfo?.client_id ||
     t('studio:oauthClient')
   const fallbackHref = `/oauth/authorize/page?pending=${encodeURIComponent(pending)}`
-  const hasAnyKey = Boolean(
-    resolveEffectiveApiKey(identityValue, connection.apiKey),
-  )
+  const hasAnyKey = studio.session
+    ? Boolean(studio.id)
+    : Boolean(resolveEffectiveApiKey(identityValue, connection.apiKey))
 
   return (
     <div className="flex min-h-[60vh] w-full items-center justify-center px-4 py-8">
@@ -300,7 +310,7 @@ export function ConsentPage() {
                 </div>
               </dl>
 
-              {!connection.apiKey && !directory.available ? (
+              {!studio.session && !connection.apiKey && !directory.available ? (
                 <div className="grid gap-2 rounded-md border border-dashed p-3 text-sm">
                   <p>{t('consent.signInRequired')}</p>
                   <Button
@@ -317,18 +327,20 @@ export function ConsentPage() {
                 </div>
               ) : null}
 
-              <IdentityPicker
-                value={identityValue}
-                onChange={handleIdentityChange}
-                currentApiKey={connection.apiKey}
-                currentIdentityLabel={currentIdentity}
-                directory={directory}
-                disabled={
-                  phase.kind === 'verifying' ||
-                  phase.kind === 'denying' ||
-                  phase.kind === 'waitingRedirect'
-                }
-              />
+              {studio.picker || (
+                <IdentityPicker
+                  value={identityValue}
+                  onChange={handleIdentityChange}
+                  currentApiKey={connection.apiKey}
+                  currentIdentityLabel={currentIdentity}
+                  directory={directory}
+                  disabled={
+                    phase.kind === 'verifying' ||
+                    phase.kind === 'denying' ||
+                    phase.kind === 'waitingRedirect'
+                  }
+                />
+              )}
 
               {phase.kind === 'waitingRedirect' ? (
                 <p className="text-sm text-muted-foreground">

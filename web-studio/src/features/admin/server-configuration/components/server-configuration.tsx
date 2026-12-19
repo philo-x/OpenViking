@@ -23,7 +23,10 @@ import {
   object,
   waitForServerRestart,
 } from '#/features/admin/server-configuration/lib/config-file-api'
-import { canEditStudioConfiguration } from '#/features/connection/lib/studio-permissions'
+import {
+  canEditStudioConfiguration,
+  hasControlCredential,
+} from '#/features/connection/lib/studio-permissions'
 import { createRandomUuid } from '#/shared/lib/browser-crypto'
 import { copyTextToClipboard } from '#/shared/lib/clipboard'
 import { Badge } from '#/shared/ui/badge'
@@ -414,7 +417,7 @@ export function ServerConfigurationEditor() {
     service.ready &&
     canEditStudioConfiguration({
       serviceProvider: service.provider,
-      hasControlCredential: Boolean(connection.adminApiKey.trim()),
+      hasControlCredential: hasControlCredential(connection),
       isRoleLoading: isConnectionRoleLoading,
       role: connectionRole,
       serverMode,

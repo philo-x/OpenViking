@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import secrets
+from collections.abc import Callable
 from typing import Optional, Tuple, TypeGuard
 
 from typing_extensions import deprecated
@@ -228,6 +229,49 @@ class APIKeyManager:
         )
         return key
 
+    async def enable_studio(self, cleanup: Callable[[str], None], key_cipher=None) -> None:
+        from openviking.server.account_stores.file import FileStore
+
+        if isinstance(self._store, FileStore):
+            self._store.on_studio_revoke = cleanup
+            self._store.key_cipher = key_cipher
+        else:
+            from openviking.server.account_stores.mysql import MySQLAccountStore
+
+            if not isinstance(self._store, MySQLAccountStore):
+                raise RuntimeError("Studio login requires a file or MySQL account store")
+            await self._store.enable_studio()
+        self._studio_store = self._store
+
+    async def studio_binding(
+        self,
+        account_id: str,
+        user_id: str,
+        *,
+        expected: tuple[str, str] | None = None,
+        credential: str | None = None,
+    ) -> tuple[str, str] | None:
+        return await self._studio_store.studio_binding(
+            account_id, user_id, expected=expected, credential=credential
+        )
+
+    async def studio_password_hash(self, account_id: str, user_id: str) -> str | None:
+        from openviking.server.account_stores.mysql import MySQLAccountStore
+
+        assert isinstance(self._studio_store, MySQLAccountStore)
+        return await self._studio_store.studio_password_hash(account_id, user_id)
+
+    async def create_studio_user(
+        self, account_id: str, user_id: str, role: str, credential: str
+    ) -> None:
+        await self._studio_store.create_user(account_id, user_id, role, credential=credential)
+
+    async def personal_keys(self, account_id, user_id, binding, action, *, key_id=None, name=None):
+        key = generate_api_key(account_id, user_id) if action in ("create", "rotate") else None
+        return await self._studio_store.personal_keys(
+            account_id, user_id, binding, action, key_id=key_id, name=name, key=key
+        )
+
     async def get_registered_user_role(self, account_id: str, user_id: str) -> Role | None:
         identity = await self._get_registered_identity(account_id, user_id)
         return identity.role if identity is not None else None
@@ -399,5 +443,5 @@ class APIKeyManager:
     async def delete_group(self, account_id, group_id):
         await self._store.delete_group(account_id, group_id)
 
-    async def get_user_key_fingerprint(self, account_id, user_id):
-        return await self._store.get_user_key_fingerprint(account_id, user_id)
+    async def get_user_key_fingerprint(self, account_id, user_id, **selector):
+        return await self._store.get_user_key_fingerprint(account_id, user_id, **selector)

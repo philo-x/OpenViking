@@ -397,6 +397,7 @@ class OAuthVerifyRequest(BaseModel):
         default=None,
         description="Opaque pending_id from the authorize URL (Studio consent path)",
     )
+    key_id: Optional[str] = None
     decision: str = Field(
         default="approve",
         description="'approve' to authorize the client, 'deny' to reject",
@@ -477,7 +478,10 @@ async def oauth_verify(
     verifier_fp: Optional[str] = None
     if manager is not None:
         verifier_fp = await manager.get_user_key_fingerprint(
-            ctx.user.account_id, ctx.user.user_id
+            ctx.user.account_id,
+            ctx.user.user_id,
+            api_key=ctx.api_key,
+            key_id=body.key_id if ctx.from_studio else None,
         )
     if not verifier_fp:
         raise InvalidArgumentError(

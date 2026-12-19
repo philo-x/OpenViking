@@ -1,6 +1,11 @@
 import { IdentityScopedAppShell } from '#/app/layouts/connection-boundary'
 import { StudioSetup } from '#/features/connection/components/studio-setup'
-import { AppConnectionProvider } from '#/features/connection/hooks/use-app-connection'
+import { StudioAuthContext } from '#/features/connection/lib/studio-session'
+import { isConnectionSettingsPath } from '#/features/connection/lib/studio-mode'
+import {
+  SessionConnectionProvider,
+  AppConnectionProvider,
+} from '#/features/connection/hooks/use-app-connection'
 import { fetchServerHealth } from '#/features/connection/lib/health'
 import {
   needsStudioSetup,
@@ -15,7 +20,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const [needsSetup, setNeedsSetup] = React.useState(needsStudioSetup)
+  const auth = React.useContext(StudioAuthContext)
+  const [needsSetup, setNeedsSetup] = React.useState(
+    () => !auth?.session && needsStudioSetup(),
+  )
   const [checkingHost, setCheckingHost] = React.useState(
     () => needsSetup && window.location.pathname.startsWith('/studio'),
   )
@@ -35,6 +43,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       cancelled = true
     }
   }, [checkingHost])
+  if (auth?.session && auth.health) {
+    if (
+      pathname === '/onboarding' ||
+      pathname === '/config' ||
+      isConnectionSettingsPath(pathname) ||
+      (auth.session.role === 'user' && pathname.startsWith('/admin'))
+    )
+      return <Navigate replace to="/home" />
+    return (
+      <SessionConnectionProvider session={auth.session} health={auth.health}>
+        <IdentityScopedAppShell>{children}</IdentityScopedAppShell>
+      </SessionConnectionProvider>
+    )
+  }
   if (checkingHost)
     return (
       <div

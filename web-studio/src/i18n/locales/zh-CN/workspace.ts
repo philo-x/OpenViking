@@ -1298,20 +1298,21 @@ const workspace = {
           primary:
             '当前用户 API 密钥已可用于文件系统和数据访问，普通用户无需配置控制凭证。',
           secondary:
-            '如需切换账号或管理用户，请向部署管理员索取 Root API 密钥，或向当前账号管理员索取管理员 API 密钥。Root API 密钥位于服务端 ov.conf 的 server.root_api_key。',
+            '如需管理用户，请联系管理员为你的账号分配相应角色。请勿共用管理员的密钥。',
           title: '需要管理账号或用户？',
         },
         data: {
           primary:
             'Root 或管理员 API 密钥主要用于管理操作；文件系统和租户数据 API 需要绑定用户身份的用户 API 密钥。',
           secondary:
-            '请在“用户与权限”中选择或创建用户，或者重新生成用户密钥，然后将其用作用户 API 密钥。',
+            '请填写本人的 API Key。使用密码登录的用户可在右上角用户菜单中创建密钥。',
           title: '还缺少用户 API 密钥',
         },
         empty: {
-          primary: '普通用户：请向当前账号管理员索取用户 API 密钥。',
+          primary:
+            '支持密码登录时，请登录后在左下角「设置 → API Key」中创建密钥。仅支持密钥登录时，请联系管理员。',
           secondary:
-            '部署管理员：Root API 密钥位于服务端 ov.conf 的 server.root_api_key；填入后可在“用户与权限”中创建或重新生成用户密钥。',
+            '部署管理员可使用服务端 ov.conf 中的 server.root_api_key 进入管理后台，添加用户并分配角色。',
           title: '还没有 OpenViking API 密钥？',
         },
         learnMore: '查看 API 密钥获取方式',
@@ -1348,12 +1349,16 @@ const workspace = {
         title: '新增账号',
       },
       addUser: {
+        passwordDescription:
+          '为 {{accountId}} 空间的新用户设置初始密码。用户登录后，可在左下角「设置 → API Key」中自行创建密钥。',
         currentAccountDescription:
-          '在 {{accountId}} 空间下创建用户。生成的密钥只会在创建后展示一次。',
-        description: '在已有账号下注册用户。生成的密钥只会在创建后展示一次。',
+          '在 {{accountId}} 空间下创建用户。如系统返回 API Key，请立即复制并保存。',
+        description: '在已有账号下新增用户并分配角色。',
         title: '新增用户',
       },
       changeRole: {
+        passwordWarning:
+          '该用户的原密码和登录会话将失效。用户下次通过密码登录前，需由管理员重置密码。',
         description:
           '将 {{account}} / {{user}} 的角色修改为 {{role}}。新的权限会立即生效。',
         title: '修改用户角色？',
@@ -1372,15 +1377,15 @@ const workspace = {
       },
       removeUser: {
         description:
-          '确定从 {{account}} 空间移除 {{user}} 吗？该用户的 API 密钥会立即失效，此操作不可撤销。',
+          '确定从 {{account}} 空间移除 {{user}} 吗？该用户的登录会话和已有 API Key 将立即失效。此操作不可撤销。',
         title: '删除用户？',
       },
     },
     empty: {
       adminDescription:
-        '使用 Root 或账号管理员 API 密钥后，可以列出用户、复制密钥、新增身份或轮换凭证。',
+        '请使用有管理权限的身份登录，以查看和管理当前空间的成员。',
       adminTitle: '需要管理员权限',
-      usersDescription: '创建一个用户以生成第一个 API 密钥。',
+      usersDescription: '点击「新增用户」添加第一位成员。',
       usersTitle: '选中的账号下没有用户',
     },
     fields: {
@@ -1439,15 +1444,17 @@ const workspace = {
     management: {
       accountFilter: '账号',
       accessDeniedDescription:
-        '只有配置并通过校验的 Root 或账号管理员 API 密钥才能管理用户。',
+        '请以账号管理员身份登录，或使用有管理权限的 API Key。',
       accessDeniedTitle: '无用户管理权限',
       currentAccountDescription: '管理当前账号的用户和访问凭证。',
-      description: '查看选中账号下的用户和凭证，并在网页端新增用户或轮换密钥。',
+      description: '查看空间成员、新增用户并管理成员角色。',
       memberListDescription:
         '“切换身份”会将该用户设为文件系统、检索等数据页面的访问身份，不会改变当前 Root 或管理员凭证。',
       memberListDescriptionRoot:
         '可直接修改成员角色。“切换身份”只会改变文件系统、检索等数据页面的访问身份，不会改变当前 Root 管理凭证。',
       memberListTitle: '空间成员',
+      passwordMembers:
+        '管理员可为成员设置登录密码和分配角色。成员登录后可自行管理个人 API Key。',
       cannotRemoveCurrentIdentity: '不能删除当前正在使用的身份。',
       cannotRemoveLastManager: '不能删除空间内最后一个管理员。',
       noUsableKey: '该用户没有可用于数据访问的明文 API 密钥。',

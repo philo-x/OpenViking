@@ -10,6 +10,7 @@ import {
 import {
   canManageStudioGateway,
   resolveStudioManagementCapabilities,
+  hasControlCredential,
 } from '#/features/connection/lib/studio-permissions'
 import { featureForPath } from '#/shared/lib/studio-service'
 import { Button } from '#/shared/ui/button'
@@ -52,7 +53,7 @@ export function StudioFeatureBoundary({ children }: { children: ReactNode }) {
   else if (feature?.domain === 'management') {
     const permissions = resolveStudioManagementCapabilities({
       serviceProvider: service.provider,
-      hasControlCredential: Boolean(connection.adminApiKey.trim()),
+      hasControlCredential: hasControlCredential(connection),
       isRoleLoading: isConnectionRoleLoading,
       role: connectionRole,
       serverMode,
@@ -75,7 +76,7 @@ export function StudioFeatureBoundary({ children }: { children: ReactNode }) {
       feature.id === 'gateway'
         ? !canManageStudioGateway({
             serviceProvider: service.provider,
-            hasControlCredential: Boolean(connection.adminApiKey.trim()),
+            hasControlCredential: hasControlCredential(connection),
             isRoleLoading: isConnectionRoleLoading,
             role: connectionRole,
             serverMode,

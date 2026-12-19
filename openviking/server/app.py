@@ -523,6 +523,14 @@ def create_app(
     # Body dump middleware must be registered BEFORE observability so it ends up
     # nested inside the trace span (in Starlette, middleware added later wraps
     # earlier-added ones — so earlier registration = inner layer).
+    def sensitive_request(request: Request) -> bool:
+        path = request.url.path.rstrip("/")
+        return path.startswith("/api/v1/studio-auth/") or (
+            request.method == "POST"
+            and path.startswith("/api/v1/admin/accounts/")
+            and path.endswith("/users")
+        )
+
     if config.observability.dump_body.enabled:
         from openviking.server.body_dump_middleware import (
             create_dump_http_body_middleware,
@@ -534,7 +542,7 @@ def create_app(
 
         @app.middleware("http")
         async def dump_http_body(request: Request, call_next: Callable):
-            if request.url.path.startswith(GATEWAY_MOUNT_PATH + "/"):
+            if sensitive_request(request) or request.url.path.startswith(GATEWAY_MOUNT_PATH + "/"):
                 return await call_next(request)
             return await _dump_body_fn(request, call_next)
 
@@ -575,6 +583,10 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_error_handler(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/api/v1/studio-auth/") or (
+            sensitive_request(request) and isinstance(exc.body, dict) and "password" in exc.body
+        ):
+            return JSONResponse({"detail": "Invalid login request"}, status_code=422)
         errors = [_normalize_validation_error(error) for error in exc.errors()]
         code = "INVALID_ARGUMENT"
         message = _validation_error_message(errors)
@@ -678,6 +690,15 @@ def create_app(
         logger.info("Bot API proxy disabled (use --with-bot to enable)")
 
     # Register routers
+    if config.studio_login.enabled:
+        from openviking.server.studio_login import StudioLogin
+        from openviking.server.studio_login import router as studio_router
+
+        app.state.studio_login = StudioLogin(
+            config.studio_login, mysql=config.account_store.provider == "mysql"
+        )
+        app.include_router(studio_router)
+
     app.include_router(system_router)
     app.include_router(acl_router)
     app.include_router(admin_router)

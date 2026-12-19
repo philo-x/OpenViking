@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Path, Query, Request
 from fastapi import Response as HTTPResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from openviking.config.scope import ConfigScope
 from openviking.config.validate import ConfigPatchError
@@ -76,6 +76,7 @@ class CreateAccountRequest(BaseModel):
 
 
 class RegisterUserRequest(BaseModel):
+    password: SecretStr | None = Field(default=None, min_length=6, max_length=256)
     user_id: str
     role: str = "user"
     seed: str | None = None
@@ -1023,19 +1024,37 @@ async def register_user(
     )
     validate_config_input(body.user_config)
     manager = _get_api_key_manager(request, for_write=True)
-    user_key = await manager.register_user(
-        account_id,
-        body.user_id,
-        str(resolved_role),
-        seed=body.seed,
-    )
+    if body.password is not None:
+        from openviking.server.studio_login import Principal
+
+        studio = getattr(request.app.state, "studio_login", None)
+        if not studio or body.seed is not None or resolved_role not in (Role.USER, Role.ADMIN):
+            raise InvalidArgumentError("Password login is unavailable for this user")
+        studio.check_origin(request)
+        if ctx.from_oauth or (
+            studio.config.default_account and studio.config.default_account != account_id
+        ):
+            raise PermissionDeniedError("Invalid password target")
+        await studio.set_password(
+            request,
+            Principal(account_id, body.user_id, str(resolved_role), ""),
+            body.password,
+            create=True,
+        )
+        user_key = None
+    else:
+        if ctx.from_studio:
+            raise InvalidArgumentError("An initial password is required")
+        user_key = await manager.register_user(
+            account_id, body.user_id, str(resolved_role), seed=body.seed
+        )
     await service.initialize_user_directories(user_ctx)
     await _write_initial_user_config(service, user_ctx, body.user_config)
     result = {
         "account_id": account_id,
         "user_id": body.user_id,
     }
-    if should_expose_user_key(request):
+    if user_key and should_expose_user_key(request):
         result["user_key"] = user_key
     return Response(status="ok", result=result)
 
@@ -1267,7 +1286,12 @@ async def regenerate_key(
         account_id,
         user_id,
         seed=body.seed if body is not None else None,
-        expected_api_key=ctx.api_key if ctx.role == Role.USER else None,
+        expected_api_key=ctx.api_key
+        if ctx.role in (Role.USER, Role.ADMIN)
+        and ctx.user.user_id == user_id
+        and ctx.account_id == account_id
+        and is_personal_api_key_auth(request, ctx)
+        else None,
     )
     return Response(status="ok", result={"user_key": new_key})
 

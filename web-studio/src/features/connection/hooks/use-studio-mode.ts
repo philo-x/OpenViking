@@ -1,3 +1,4 @@
+import { hasControlCredential } from '#/features/connection/lib/studio-permissions'
 import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
 import { useStudioService } from '#/features/connection/hooks/use-studio-service'
 import { canOpenManagement } from '#/features/connection/lib/studio-mode'
@@ -17,7 +18,7 @@ export function useStudioMode() {
     canManage:
       studioMode === 'workbench'
         ? provider === 'opensource' &&
-          (serverMode === 'dev' || Boolean(connection.adminApiKey.trim()))
+          (serverMode === 'dev' || hasControlCredential(connection))
         : canOpenManagement({
             provider,
             connection,

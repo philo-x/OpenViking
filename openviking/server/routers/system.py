@@ -58,6 +58,8 @@ async def health_check(request: Request):
         if config is not None and hasattr(config, "get_effective_auth_mode"):
             effective_auth_mode = config.get_effective_auth_mode()
         result["auth_mode"] = effective_auth_mode
+        if getattr(request.app.state, "studio_login", None) is not None:
+            result["studio_login"] = {"default_account": config.studio_login.default_account}
         if effective_auth_mode == AuthMode.TRUSTED.value:
             result["root_api_key_required"] = True
 

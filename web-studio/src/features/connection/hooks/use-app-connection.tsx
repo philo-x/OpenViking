@@ -1,3 +1,4 @@
+import type { StudioSession } from '#/features/connection/lib/studio-session'
 import {
   rememberSurface,
   restoreSurface,
@@ -78,6 +79,75 @@ export function useAppConnection(): AppConnectionContextValue {
   }
 
   return context
+}
+
+// A password session has one server and one identity. Never load or rewrite
+// saved connection profiles while the cookie is in use.
+export function SessionConnectionProvider({
+  session,
+  health,
+  children,
+}: {
+  session: StudioSession
+  health: Record<string, unknown>
+  children: React.ReactNode
+}) {
+  const queryClient = useQueryClient()
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  })
+  const studioMode = resolveStudioMode(pathname)
+  const initial = React.useRef(true)
+  if (initial.current) {
+    queryClient.clear()
+    initial.current = false
+  }
+  const value = React.useMemo<AppConnectionContextValue>(() => {
+    const connection: ConnectionDraft = {
+      accountId: session.account_id,
+      userId: session.user_id,
+      sessionRole: session.role,
+      baseUrl: window.location.origin,
+      apiKey: '',
+      adminApiKey: '',
+    }
+    const scope = createIdentityScopeKey(connection, 'api_key')
+    const unsupported = () => {
+      throw createConnectionError('identitySwitchUnsupported')
+    }
+    const reload = () => window.location.reload()
+    return {
+      connection,
+      connectionRole: session.role,
+      identityScopeKey: scope,
+      serverHealth: health,
+      studioMode,
+      serverMode: 'api_key',
+      isConnectionRoleLoading: false,
+      isGatewayHost: false,
+      openvikingUrl: '',
+      profiles: [],
+      activeProfileId: 'studio-session:' + scope,
+      generatedCredential: null,
+      clearGeneratedCredential: () => {},
+      setGeneratedCredential: unsupported,
+      activateProfile: unsupported,
+      saveProfile: unsupported,
+      deleteProfile: unsupported,
+      saveConnection: unsupported,
+      switchIdentity: unsupported,
+      switchManagementAccount: unsupported,
+      reconnect: reload,
+      openConnectionSettings: reload,
+    }
+  }, [session, health, studioMode])
+  applyConnection(value.connection, 'api_key', studioMode)
+  React.useLayoutEffect(() => () => queryClient.clear(), [queryClient])
+  return (
+    <AppConnectionContext.Provider value={value}>
+      {children}
+    </AppConnectionContext.Provider>
+  )
 }
 
 export function AppConnectionProvider({

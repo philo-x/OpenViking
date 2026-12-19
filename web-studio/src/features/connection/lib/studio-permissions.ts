@@ -1,6 +1,15 @@
-import type { ConnectionRole } from '#/features/connection/lib/types'
+import type {
+  ConnectionDraft,
+  ConnectionRole,
+} from '#/features/connection/lib/types'
 import type { ServiceProvider } from '#/shared/lib/studio-service'
 import type { ServerMode } from '#/shared/types/auth'
+
+export function hasControlCredential(connection: ConnectionDraft): boolean {
+  return (
+    connection.sessionRole === 'admin' || Boolean(connection.adminApiKey.trim())
+  )
+}
 
 export type StudioManagementCapabilities = {
   canManageAccounts: boolean
@@ -9,7 +18,7 @@ export type StudioManagementCapabilities = {
 
 export function resolveStudioManagementCapabilities({
   serviceProvider = 'opensource',
-  hasControlCredential,
+  hasControlCredential: authorized,
   isRoleLoading,
   role,
   serverMode,
@@ -24,7 +33,7 @@ export function resolveStudioManagementCapabilities({
     serviceProvider !== 'opensource' ||
     isRoleLoading ||
     serverMode === 'dev' ||
-    !hasControlCredential
+    !authorized
   ) {
     return {
       canManageAccounts: false,

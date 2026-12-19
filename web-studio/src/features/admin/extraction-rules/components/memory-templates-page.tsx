@@ -12,7 +12,10 @@ import {
   withTemplateField,
 } from '#/features/admin/extraction-rules/lib/memory-templates'
 import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
-import { resolveStudioManagementCapabilities } from '#/features/connection/lib/studio-permissions'
+import {
+  resolveStudioManagementCapabilities,
+  hasControlCredential,
+} from '#/features/connection/lib/studio-permissions'
 import type { AdminConnection } from '#/shared/api/admin'
 import { Button } from '#/shared/ui/button'
 import { Textarea } from '#/shared/ui/textarea'
@@ -88,7 +91,7 @@ export function MemoryTemplatesPage() {
   const { connection, connectionRole, isConnectionRoleLoading, serverMode } =
     useAppConnection()
   const { canManageUsers } = resolveStudioManagementCapabilities({
-    hasControlCredential: Boolean(connection.adminApiKey.trim()),
+    hasControlCredential: hasControlCredential(connection),
     isRoleLoading: isConnectionRoleLoading,
     role: connectionRole,
     serverMode,
