@@ -1,3 +1,4 @@
+import { studioChatFetch } from '#/features/connection/lib/studio-session'
 import {
   parseSessionArchive,
   parseSessionMessages,
@@ -481,6 +482,7 @@ export async function sendChatStream(
   const baseUrl = ovClient.getOptions().baseUrl
   const conn = ovClient.getConnection()
   return fetchSse(`${baseUrl}/bot/v1/chat/stream`, {
+    fetch: studioChatFetch(conn),
     method: 'POST',
     headers: {
       ...buildFetchHeaders(),
@@ -525,7 +527,7 @@ export async function steerChatSession(
 ): Promise<SteerChatSessionResult> {
   const baseUrl = ovClient.getOptions().baseUrl
   const conn = ovClient.getConnection()
-  const response = await fetch(
+  const response = await studioChatFetch(conn)(
     `${baseUrl}/bot/v1/sessions/${encodeURIComponent(sessionId)}/steer`,
     {
       method: 'POST',
@@ -558,7 +560,7 @@ export async function interruptChatSession(
   sessionId: string,
 ): Promise<InterruptChatSessionResult> {
   const baseUrl = ovClient.getOptions().baseUrl
-  const response = await fetch(
+  const response = await studioChatFetch(ovClient.getConnection())(
     `${baseUrl}/bot/v1/sessions/${encodeURIComponent(sessionId)}/interrupt`,
     {
       method: 'POST',

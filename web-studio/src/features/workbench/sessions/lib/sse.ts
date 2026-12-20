@@ -1,4 +1,5 @@
 import type { SseMessage } from '#/shared/lib/sse'
+import i18n from '#/i18n/core'
 import type {
   ChatStreamEvent,
   ChatStreamEventType,
@@ -43,24 +44,28 @@ export function streamEventDataToText(data: unknown): string {
 }
 
 function parseSseMessage(message: SseMessage): ChatStreamEvent | null {
+  let parsed: unknown
   try {
-    const parsed = JSON.parse(message.data) as Record<string, unknown>
-    if (
-      typeof parsed.event !== 'string' ||
-      !VALID_EVENT_TYPES.has(parsed.event)
-    ) {
-      return null
-    }
-    return {
-      event: parsed.event as ChatStreamEventType,
-      data: parsed.data,
-      timestamp:
-        typeof parsed.timestamp === 'string'
-          ? parsed.timestamp
-          : new Date().toISOString(),
-    }
+    parsed = JSON.parse(message.data)
   } catch {
     return null
+  }
+  if (!isRecord(parsed) || typeof parsed.event !== 'string') return null
+  // The Bot proxy can report a failure after the HTTP stream has opened.
+  if (parsed.event === 'error') {
+    throw new Error(
+      streamEventDataToText(parsed.data) ||
+        i18n.t('studio:errors.requestFailed'),
+    )
+  }
+  if (!VALID_EVENT_TYPES.has(parsed.event)) return null
+  return {
+    event: parsed.event as ChatStreamEventType,
+    data: parsed.data,
+    timestamp:
+      typeof parsed.timestamp === 'string'
+        ? parsed.timestamp
+        : new Date().toISOString(),
   }
 }
 

@@ -10,22 +10,23 @@ import {
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { authPath, studioRequest } from '../lib/studio-session'
-import type { StudioSession } from '../lib/studio-session'
+import {
+  authPath,
+  updateChatKeys,
+  selectChatKey,
+  studioRequest,
+  useStudioChatAccess,
+} from '../lib/studio-session'
+import type { PersonalKey, StudioSession } from '../lib/studio-session'
 import { copyTextToClipboard } from '#/shared/lib/clipboard'
 import { Button } from '#/shared/ui/button'
 import { Input } from '#/shared/ui/input'
 
-export type PersonalKey = {
-  id: string
-  name: string | null
-  prefix: string
-  created_at: string | null
-  revealable: boolean
-}
+export type { PersonalKey } from '../lib/studio-session'
 
 export function PersonalKeys({ session }: { session: StudioSession }) {
   const { t, i18n } = useTranslation('studio')
+  const { keyId, keys: chatKeys } = useStudioChatAccess()
   const [keys, setKeys] = useState<PersonalKey[]>()
   const [editing, setEditing] = useState<string>()
   const [visible, setVisible] = useState<{ id: string; api_key: string }>()
@@ -54,7 +55,9 @@ export function PersonalKeys({ session }: { session: StudioSession }) {
     }
   }
   async function refreshKeys() {
-    setKeys(await studioRequest<PersonalKey[]>(path, { session }))
+    const updated = await studioRequest<PersonalKey[]>(path, { session })
+    setKeys(updated)
+    if (chatKeys) updateChatKeys(session, updated)
   }
 
   function mutate(
@@ -88,6 +91,12 @@ export function PersonalKeys({ session }: { session: StudioSession }) {
         body: action === 'revoke' ? undefined : { name },
       })
       setEditing(undefined)
+      if (keyId === id && (action === 'rotate' || action === 'revoke')) {
+        selectChatKey(
+          session,
+          result.api_key ? { id, api_key: result.api_key } : undefined,
+        )
+      }
       setVisible(
         result.api_key ? { id: result.id, api_key: result.api_key } : undefined,
       )
@@ -101,9 +110,9 @@ export function PersonalKeys({ session }: { session: StudioSession }) {
     await copyTextToClipboard(value)
     toast.success(t('settings:toast.copied'))
   }
-  function read(key: PersonalKey, copy = false) {
+  function read(key: PersonalKey, action: 'show' | 'copy' | 'chat') {
     void run(async () => {
-      if (!copy && visible?.id === key.id) {
+      if (action === 'show' && visible?.id === key.id) {
         setVisible(undefined)
         return
       }
@@ -116,7 +125,9 @@ export function PersonalKeys({ session }: { session: StudioSession }) {
                 { session, body: {} },
               )
             ).api_key
-      if (copy) await copyValue(value)
+      if (action === 'chat') {
+        selectChatKey(session, { id: key.id, api_key: value })
+      } else if (action === 'copy') await copyValue(value)
       else setVisible({ id: key.id, api_key: value })
     })
   }
@@ -207,6 +218,13 @@ export function PersonalKeys({ session }: { session: StudioSession }) {
           {t('login.noKeys')}
         </p>
       )}
+      {keys?.some(
+        (key) => !key.revealable && key.id !== visible?.id && key.id !== keyId,
+      ) && (
+        <p className="text-xs text-muted-foreground">
+          {t('login.chatHashOnly')}
+        </p>
+      )}
       <ul className="min-w-0 divide-y">
         {keys?.map((key) => {
           const shown = visible?.id === key.id
@@ -214,13 +232,13 @@ export function PersonalKeys({ session }: { session: StudioSession }) {
             [
               shown ? EyeOff : Eye,
               t(shown ? 'login.hide' : 'login.reveal'),
-              () => read(key),
+              () => read(key, 'show'),
               !key.revealable && !shown,
             ],
             [
               Copy,
               t('login.copy'),
-              () => read(key, true),
+              () => read(key, 'copy'),
               !key.revealable && !shown,
             ],
             [Pencil, t('login.rename'), () => setEditing(key.id), false],
@@ -274,6 +292,26 @@ export function PersonalKeys({ session }: { session: StudioSession }) {
                   <code className="mt-1 block select-all rounded bg-muted px-2 py-1 text-xs break-all">
                     {shown ? visible.api_key : key.prefix + '••••••••'}
                   </code>
+                  {(key.revealable || shown || keyId === key.id) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      disabled={busy || editing !== undefined}
+                      onClick={() =>
+                        keyId === key.id
+                          ? selectChatKey(session, undefined)
+                          : read(key, 'chat')
+                      }
+                    >
+                      {t(
+                        keyId === key.id
+                          ? 'login.stopChatKey'
+                          : 'login.useChatKey',
+                      )}
+                    </Button>
+                  )}
                   {!key.revealable && (
                     <p className="mt-1 text-xs text-muted-foreground">
                       {t(shown ? 'login.once' : 'login.hashOnly')}

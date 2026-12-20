@@ -11,7 +11,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
+import { ChatKeyPrompt } from '#/features/connection/components/chat-key-prompt'
 import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
+import { useStudioChatAccess } from '#/features/connection/lib/studio-session'
 import { Composer } from '#/features/workbench/sessions/components/composer'
 import { DeleteConversation } from '#/features/workbench/sessions/components/delete-conversation'
 import { MessageList } from '#/features/workbench/sessions/components/message-list'
@@ -57,6 +59,8 @@ export function AgentPanel({
 }) {
   const { t } = useTranslation('filesystem')
   const { identityScopeKey } = useAppConnection()
+  const { session: login, keyId } = useStudioChatAccess()
+  const needsKey = login && !keyId
   const [sessionId, setSessionId] = useState(
     initialSessionId ?? createVikingBotWebSessionId(),
   )
@@ -75,8 +79,11 @@ export function AgentPanel({
   )
   const botHealth = useBotHealth()
   const createSession = useCreateSession()
-  const { data: sessions, isLoading: isLoadingSessions } =
-    useSessionListByRecency()
+  const {
+    data: sessions,
+    isLoading: isLoadingSessions,
+    error: listError,
+  } = useSessionListByRecency()
   const { getTitle, removeTitle } = useSessionTitles(identityScopeKey)
   const [filesystemSessionIds, setFilesystemSessionIds] = useState<string[]>(
     () => readFilesystemAgentSessionIds(identityScopeKey),
@@ -87,7 +94,8 @@ export function AgentPanel({
       .filter((session) => isVikingBotWebSession(session, filesystemSessionIds))
       .map((session) => session.session_id),
   )
-  const { data: historyMessages } = useSessionMessages(historySessionId)
+  const { data: historyMessages, error: historyError } =
+    useSessionMessages(historySessionId)
   const chat = useChat({
     identityScopeKey,
     initialMessages: historyMessages,
@@ -151,7 +159,7 @@ export function AgentPanel({
 
   const send = useCallback(
     async (message: string) => {
-      if (creationStartedRef.current) return false
+      if (needsKey || creationStartedRef.current) return false
       if (!persistedSessionId) {
         const generation = ++creationGenerationRef.current
         creationStartedRef.current = true
@@ -180,7 +188,14 @@ export function AgentPanel({
       }
       return true
     },
-    [chat, createSession, onSessionChange, persistedSessionId, sessionId],
+    [
+      chat,
+      createSession,
+      needsKey,
+      onSessionChange,
+      persistedSessionId,
+      sessionId,
+    ],
   )
 
   const isStreaming = chat.status === 'streaming'
@@ -213,12 +228,19 @@ export function AgentPanel({
           ref={scrollRef}
           className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
         >
-          {botHealth.isLoading ? (
+          {historyError && (
+            <div role="alert" className="text-sm text-destructive">
+              {t('sessions:chat.historyLoadFailed', {
+                error: historyError.message,
+              })}
+            </div>
+          )}
+          {botHealth.isLoading && !chat.messages.length ? (
             <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
               <Loader2Icon className="size-4 animate-spin" />
               {t('agent.detectingBot')}
             </div>
-          ) : botModeError ? (
+          ) : botModeError && !chat.messages.length ? (
             <BotModePrompt
               detail={botModeError}
               onRetry={() => void botHealth.refetch()}
@@ -240,7 +262,7 @@ export function AgentPanel({
               </Button>
             </div>
           ) : chat.messages.length === 0 && !isStreaming ? (
-            <AgentEmptyState onSend={send} />
+            <AgentEmptyState onSend={needsKey ? undefined : send} />
           ) : (
             <MessageList
               layout="expanded"
@@ -260,19 +282,45 @@ export function AgentPanel({
           <div ref={bottomRef} />
         </div>
 
+        {chat.error && (
+          <div
+            role="alert"
+            className="wrap-anywhere px-4 py-2 text-sm text-destructive"
+          >
+            {t('sessions:chat.sendFailed', { error: chat.error })}
+          </div>
+        )}
         {botModeError ? (
           <div className="border-t bg-background/80 px-4 py-3 text-center text-sm text-muted-foreground">
-            {t('agent.botDisabledFooter')}
+            {chat.messages.length ? (
+              <>
+                <p>{botModeError}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void botHealth.refetch()}
+                >
+                  {t('agent.botPrompt.retry')}
+                </Button>
+              </>
+            ) : (
+              t('agent.botDisabledFooter')
+            )}
           </div>
         ) : (
           <div className="border-t bg-background/80">
-            <Composer
-              key={sessionId}
-              variant="compact"
-              isStreaming={isStreaming}
-              onCancel={chat.abort}
-              onSend={send}
-            />
+            {login && !botHealth.isLoading && (
+              <ChatKeyPrompt session={login} disabled={isStreaming} />
+            )}
+            {!needsKey && (
+              <Composer
+                key={sessionId}
+                variant="compact"
+                isStreaming={isStreaming}
+                onCancel={chat.abort}
+                onSend={send}
+              />
+            )}
           </div>
         )}
       </div>
@@ -286,15 +334,24 @@ export function AgentPanel({
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-[420px] overflow-y-auto pr-1">
+            {listError && (
+              <div role="alert" className="mb-2 text-sm text-destructive">
+                {t('sessions:chat.historyLoadFailed', {
+                  error: listError.message,
+                })}
+              </div>
+            )}
             {isLoadingSessions ? (
               <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
                 <Loader2Icon className="size-4 animate-spin" />
                 {t('agent.loadingSessions')}
               </div>
             ) : reversedSessions.length === 0 ? (
-              <div className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
-                {t('agent.noSessions')}
-              </div>
+              !listError && (
+                <div className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
+                  {t('agent.noSessions')}
+                </div>
+              )
             ) : (
               <div className="grid gap-2">
                 {reversedSessions.map((session) => {
@@ -490,7 +547,7 @@ export function BotModePrompt({
 export function AgentEmptyState({
   onSend,
 }: {
-  onSend: (message: string) => void
+  onSend?: (message: string) => void
 }) {
   const { t } = useTranslation('filesystem')
   const prompts = t('agent.empty.prompts', {
@@ -507,18 +564,20 @@ export function AgentEmptyState({
           {t('agent.empty.body')}
         </p>
       </div>
-      <div className="flex flex-wrap gap-2">
-        {prompts.map((prompt) => (
-          <button
-            key={prompt}
-            type="button"
-            className="rounded-lg border bg-background px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-            onClick={() => onSend(prompt)}
-          >
-            {prompt}
-          </button>
-        ))}
-      </div>
+      {onSend && (
+        <div className="flex flex-wrap gap-2">
+          {prompts.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              className="rounded-lg border bg-background px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              onClick={() => onSend(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

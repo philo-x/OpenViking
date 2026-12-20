@@ -47,6 +47,16 @@ const studio = {
     hashOnly:
       'Only the hash is available. The original key cannot be displayed.',
     chooseKey: 'Choose an API key for authorization',
+    chatKeyRequired:
+      'You can read past conversations. To message the agent, choose a personal API key.',
+    configureChatKey: 'Select a chat key',
+    createChatKey: 'Create and use API key',
+    chatKeyOnce:
+      'Only the hash is stored. Copy the key before refreshing. It cannot be restored automatically.',
+    useChatKey: 'Use for chat',
+    stopChatKey: 'Stop using for chat',
+    chatHashOnly:
+      'If you saved the original key, you can sign out and sign in with it. You can also create a new key, copy it for safekeeping, and use it for chat.',
     saved: 'Password updated',
     back: 'Retry',
     loading: 'Loading…',

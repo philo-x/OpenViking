@@ -2,7 +2,9 @@ import { CompassIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ChatKeyPrompt } from '#/features/connection/components/chat-key-prompt'
 import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
+import { useStudioChatAccess } from '#/features/connection/lib/studio-session'
 import { useStudioService } from '#/features/connection/hooks/use-studio-service'
 import { Composer } from '#/features/workbench/sessions/components/composer'
 import { MemoryImpact } from '#/features/workbench/sessions/components/memory-impact'
@@ -34,7 +36,9 @@ export function Thread(props: ThreadProps) {
 function SessionThread({ sessionId, draft = false, onPersisted }: ThreadProps) {
   const { t } = useTranslation('sessions')
   const service = useStudioService()
-  const canChat = service.ready && service.provider === 'opensource'
+  const { session: login, keyId } = useStudioChatAccess()
+  const supportsChat = service.ready && service.provider === 'opensource'
+  const canChat = supportsChat && (!login || Boolean(keyId))
   const { identityScopeKey } = useAppConnection()
   const { getTitle } = useSessionTitles(identityScopeKey)
   const title = getTitle(sessionId)
@@ -201,6 +205,9 @@ function SessionThread({ sessionId, draft = false, onPersisted }: ThreadProps) {
         >
           {t('chat.sendFailed', { error: creationError || chat.error })}
         </div>
+      )}
+      {supportsChat && login && (
+        <ChatKeyPrompt session={login} disabled={isStreaming} />
       )}
       {canChat ? (
         <div className="relative z-10">

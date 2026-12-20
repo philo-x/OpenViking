@@ -51,7 +51,7 @@ export function StudioLoginBoundary({ children }: { children: ReactNode }) {
   const [user, setUser] = useState('')
   const [fixed, setFixed] = useState('')
   const [session, setSession] = useState<StudioSession>()
-  const [message, setMessage] = useState('')
+  const [expired, setExpired] = useState(false)
   const { run, error, pending } = useRequest()
 
   useEffect(() => {
@@ -116,16 +116,16 @@ export function StudioLoginBoundary({ children }: { children: ReactNode }) {
   }, [mode])
   function update(next?: StudioSession) {
     setSession(next)
-    setMessage('')
+    setExpired(false)
     channel.current?.postMessage('changed')
   }
   useLayoutEffect(() => {
     if (!session) return
     return bindStudioSession(session, () => {
       setSession(undefined)
-      setMessage(t('login.expired'))
+      setExpired(true)
     })
-  }, [session, t])
+  }, [session])
   if (mode === 'key' || session) {
     if (!serverHealth) return children
     return (
@@ -209,7 +209,7 @@ export function StudioLoginBoundary({ children }: { children: ReactNode }) {
                   required
                 />
               </label>
-              {message && <p role="status">{message}</p>}
+              {expired && <p role="status">{t('login.expired')}</p>}
               {error && (
                 <p className="text-destructive" role="alert">
                   {error}
