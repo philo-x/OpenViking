@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// @vitest-environment-options {"url":"https://studio.example/"}
+// @vitest-environment-options {"url":"http://studio.example/"}
 import { useContext } from 'react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -138,7 +138,7 @@ it('restores a session and sends the token only to same-origin clients without k
   attachStudioHeaders(client)
   expect((await client.get('/api/v1/fs/ls')).data).toBe('test-csrf')
   expect(
-    (await client.get('https://other.example/api/v1/fs/ls')).data,
+    (await client.get('http://other.example/api/v1/fs/ls')).data,
   ).toBeUndefined()
   expect(
     (await client.get('/api/v1/fs/ls', { headers: { 'X-API-Key': 'key' } }))

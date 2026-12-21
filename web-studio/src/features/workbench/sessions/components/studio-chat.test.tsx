@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// @vitest-environment-options {"url":"https://studio.example/studio/"}
+// @vitest-environment-options {"url":"http://studio.example/studio/"}
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
@@ -215,7 +215,7 @@ it('refuses to forward a selection to another origin, user, or login', async () 
   const url = '/bot/v1/chat/stream'
   selectChatKey(session, credential)
   const send = studioChatFetch(current)
-  await expect(send('https://other.example' + url)).rejects.toMatchObject({
+  await expect(send('http://other.example' + url)).rejects.toMatchObject({
     status: 401,
   })
   await expect(

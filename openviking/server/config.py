@@ -387,7 +387,7 @@ class AccountStoreConfig(BaseModel):
 
 
 class StudioLoginConfig(BaseModel):
-    """Opt-in, single-process Studio login on an explicit HTTPS origin."""
+    """Opt-in, single-process Studio login on an explicit HTTP origin."""
 
     enabled: bool = False
     origin: str = ""
@@ -693,15 +693,15 @@ def validate_server_config(config: ServerConfig) -> None:
                 config.account_store.provider == "file"
                 and not Path(login.credential_dir).is_absolute()
             )
-            or url.scheme != "https"
+            or url.scheme != "http"
             or not url.hostname
             or url.username is not None
-            or login.origin != f"https://{url.netloc}"
+            or login.origin != f"http://{url.netloc}"
             or "*" in login.origin
         ):
             raise ValueError(
                 "Studio login requires api_key, one file or mysql worker without watch, "
-                "an absolute private credential_dir for file storage and an exact HTTPS origin"
+                "an absolute private credential_dir for file storage and an exact HTTP origin"
             )
 
     # Check for empty root_api_key

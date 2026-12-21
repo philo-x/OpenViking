@@ -28,7 +28,7 @@ from openviking_cli.exceptions import PermissionDeniedError, UnauthenticatedErro
 
 logger = logging.getLogger(__name__)
 PREFIX = "/api/v1/studio-auth"
-COOKIE = "__Host-ov-studio"
+COOKIE = "ov-studio"
 RESET = PREFIX + "/reset-password"
 
 
@@ -324,7 +324,13 @@ async def login(body: Login, request: Request, response: Response):
     lifetime = studio.config.session_max_hours * 3600
     session = Session(who, secrets.token_urlsafe(32), now + lifetime, now)
     studio.sessions[digest(token)] = session
-    response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="lax", max_age=lifetime)
+    response.set_cookie(
+        COOKIE,
+        token,
+        httponly=True,
+        samesite="lax",
+        max_age=lifetime,
+    )
     logger.info("Studio login for %s/%s", who.account, who.user)
     return summary(session)
 
@@ -345,7 +351,7 @@ async def logout(request: Request):
             pass
         studio.sessions.pop(key, None)
     response = Response(status_code=204, headers={"Cache-Control": "no-store"})
-    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax")
+    response.delete_cookie(COOKIE, httponly=True, samesite="lax")
     return response
 
 

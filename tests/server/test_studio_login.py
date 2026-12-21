@@ -20,7 +20,7 @@ from openviking.server.store_assembly import build_api_key_manager
 from openviking.server.studio_login import COOKIE, PREFIX, RESET, StudioLogin
 from tests.server.account_store_fakes import InMemoryAGFS
 
-ORIGIN = "https://studio.example"
+ORIGIN = "http://127.0.0.1:1933"
 ROOT = "root-test-credential-0123456789abcdef"
 TARGET = {"account_id": "acme", "user_id": "alice"}
 PASSWORD = "123456"  # Exercise the minimum length for both creation and reset.
@@ -101,7 +101,7 @@ async def sign_in(studio):
     assert reset.status_code == 200, reset.text
     r = await client.post(PREFIX + "/login", json=LOGIN)
     assert r.status_code == 200, r.text
-    assert "HttpOnly" in r.headers["set-cookie"] and "Secure" in r.headers["set-cookie"]
+    assert "HttpOnly" in r.headers["set-cookie"] and "Secure" not in r.headers["set-cookie"]
     assert r.headers["cache-control"] == "no-store"
     return {"X-Studio-CSRF": r.json()["csrf"]}
 
@@ -193,7 +193,7 @@ async def test_origin_expiry_restart_and_throttling(studio):
     c = studio.client
     await sign_in(studio)
     assert (
-        await c.get(PREFIX + "/me", headers={"Origin": "https://evil.example"})
+        await c.get(PREFIX + "/me", headers={"Origin": "http://evil.example"})
     ).status_code == 403
     assert (
         await c.post(PREFIX + "/login", json=LOGIN, headers={"Origin": "null"})
@@ -235,7 +235,7 @@ async def test_admin_cookie_password_and_csrf(studio):
         await c.post(RESET, json={**data, "user_id": "other"}, headers=headers)
     ).status_code == 403
     assert (
-        await c.post(RESET, json=data, headers={**headers, "Origin": "https://other.example"})
+        await c.post(RESET, json=data, headers={**headers, "Origin": "http://other.example"})
     ).status_code == 403
 
 

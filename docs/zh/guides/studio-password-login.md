@@ -4,7 +4,7 @@
 
 ## 启用
 
-默认关闭。服务端与 Studio 必须共用同一 HTTPS 源，使用一个服务实例、一个 worker，关闭账号文件监听，账号存储需要可写。保留原有的 `server.root_api_key` 和账号存储设置，将下列配置合并到 `ov.conf` 的 `server` 节点。
+默认关闭。服务端与 Studio 必须共用同一 HTTP 源，使用一个服务实例、一个 worker，关闭账号文件监听，账号存储需要可写。保留原有的 `server.root_api_key` 和账号存储设置，将下列配置合并到 `ov.conf` 的 `server` 节点。
 
 ```json
 {
@@ -12,13 +12,14 @@
   "workers": 1,
   "studio_login": {
     "enabled": true,
-    "origin": "https://studio.example.com",
+    "origin": "http://127.0.0.1:1933",
     "default_account": "acme",
     "credential_dir": "/var/lib/openviking/studio-passwords"
   }
 }
 ```
 
+- HTTP 不加密密码和会话，仅建议在本机使用。
 - `origin` 换成浏览器访问的源，包含实际端口，不含路径和末尾斜杠。反向代理需保留 Origin 和 X-Studio-CSRF 请求头。
 - `default_account` 可省略。设置后登录页只需用户名和密码，并将密码登录和密码管理限制在此租户。多个租户共用入口时省略该项，登录时填写租户 ID。
 - 文件存储使用 `credential_dir` 指定服务用户独占的绝对路径，权限 0700。请放在资源目录和静态目录之外，随用户注册表一起备份。密码哈希及首次创建密钥时生成的 `api-keys.aes` 保存在私有目录。新密钥的验证哈希与加密副本保存在用户记录的 `keys` 数组中。旧记录按需转换。丢失该文件会影响回显，请单独安全备份。

@@ -58,10 +58,6 @@ export function StudioLoginBoundary({ children }: { children: ReactNode }) {
     const controller = new AbortController()
     const cancelled = () => controller.signal.aborted
     async function discover() {
-      if (window.location.protocol !== 'https:') {
-        setMode('key')
-        return
-      }
       let enabled = false
       try {
         const health = await fetchServerHealth(
